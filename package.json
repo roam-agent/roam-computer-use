@@ -85,6 +85,7 @@
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
 		"@earendil-works/pi-coding-agent": "*",
+		"pi-plus-sdk": "^0.2.36",
 		"typebox": "*"
 	},
 	"devDependencies": {

@@ -1,0 +1,116 @@
+# Publishes @roam-agent/roam-computer-use to npm on every push to main.
+#
+# The published tarball is the one verified here, not a rebuild: the fork's helper
+# binaries in roam/bridge/ are committed and checked by `npm run test:bridge-set`,
+# so publishing needs no native toolchain beyond what the tests use.
+#
+# Publishing is idempotent by version. If package.json's version is already on the
+# registry the run logs a notice and publishes nothing, so ordinary pushes are
+# green and a release is "bump the version, push to main".
+#
+# Requires repository secret NPM_TOKEN: a granular access token with read/write on
+# the @roam-agent scope. Provenance attestation needs `id-token: write` and a
+# public repository; drop `--provenance` if the repository is private.
+
+name: Publish to npm
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm-main
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify package
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      - name: Check suite
+        run: npm test
+
+      - name: Build and check the tarball
+        run: |
+          npm pack --ignore-scripts --silent > /tmp/tarball-name
+          TARBALL="$(tail -n1 /tmp/tarball-name)"
+          node scripts/check-package-assets.mjs "$TARBALL"
+          echo "TARBALL=$TARBALL" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: ${{ env.TARBALL }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to npm
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-tarball
+
+      - name: Decide whether this version is new
+        id: version
+        run: |
+          PKG="$(node -p 'require("./package.json").name')"
+          VERSION="$(node -p 'require("./package.json").version')"
+          echo "publishing $PKG@$VERSION"
+          echo "package=$PKG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if npm view "$PKG@$VERSION" version >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$PKG@$VERSION is already on the registry; bump the version to release."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one tarball, found ${#tarballs[@]}"
+            exit 1
+          fi
+          npm publish "${tarballs[0]}" --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Confirm the registry serves this version
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          for _ in 1 2 3 4 5; do
+            if npm view "${{ steps.version.outputs.package }}@${{ steps.version.outputs.version }}" version; then exit 0; fi
+            sleep 6
+          done
+          echo "::error::${{ steps.version.outputs.package }}@${{ steps.version.outputs.version }} did not appear on the registry"
+          exit 1

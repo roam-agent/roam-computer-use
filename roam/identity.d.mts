@@ -6,6 +6,7 @@ export declare const ROAM_SIGNING_ORG: string;
 export declare const ROAM_LOCAL_SIGNING_COMMON_NAME: string;
 export declare const ROAM_RELEASE_ASSET: string;
 export declare const ROAM_SOCKET_DIR_NAME: string;
+export declare const ROAM_BRIDGE_PLATFORM: string;
 export declare const ROAM_SOCKET_FILE_NAME: string;
 export declare const ROAM_LOG_PREFIX: string;
 export declare const ROAM_REPO_SLUG: string;

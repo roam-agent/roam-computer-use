@@ -1,5 +1,6 @@
 {
 	"generatedBy": "scripts/refresh-roam-bridge.mjs",
+	"packageName": "@roam-agent/roam-computer-use",
 	"source": "native/macos/bridge.swift",
 	"protocolVersion": 7,
 	"artifacts": [

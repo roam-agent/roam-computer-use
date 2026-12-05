@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 
+import { ROAM_PACKAGE_NAME } from "../roam/identity.mjs";
 import { bridgeSourcePathForArch } from "./setup-helper.mjs";
 import {
 	ARCHES,
@@ -40,6 +41,7 @@ try {
 if (manifest) {
 	expect(manifest.protocolVersion === requiredProtocol, `manifest protocol ${manifest.protocolVersion} != required ${requiredProtocol}`);
 	expect(manifest.source === "native/macos/bridge.swift", "manifest must name the Swift source it was built from");
+	expect(manifest.packageName === ROAM_PACKAGE_NAME, `manifest package ${manifest.packageName} != ${ROAM_PACKAGE_NAME}`);
 
 	const byArch = new Map((manifest.artifacts ?? []).map((artifact) => [artifact.arch, artifact]));
 	for (const arch of ARCHES) {

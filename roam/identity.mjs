@@ -40,6 +40,7 @@ export const ROAM_RELEASE_ASSET = `${ROAM_APP_BUNDLE_NAME}.zip`;
 
 /** Directory below `~/Library/Caches/` that holds the helper socket. */
 export const ROAM_SOCKET_DIR_NAME = ROAM_APP_NAME;
+export const ROAM_BRIDGE_PLATFORM = "macos";
 
 /** Socket file name inside {@link ROAM_SOCKET_DIR_NAME}. */
 export const ROAM_SOCKET_FILE_NAME = "bridge.sock";

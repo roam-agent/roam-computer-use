@@ -16,10 +16,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ROAM_BRIDGE_PLATFORM, ROAM_PACKAGE_NAME } from "../../roam/identity.mjs";
+
 export const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const ROAM_BRIDGE_DIR = path.join(rootDir, "roam", "bridge");
 export const ROAM_BRIDGE_MANIFEST = path.join(ROAM_BRIDGE_DIR, "manifest.json");
-export const PLATFORM = "macos";
+
+export const PLATFORM = ROAM_BRIDGE_PLATFORM;
 export const ARCHES = ["arm64", "x64"];
 
 /** Where the fork ships a helper binary for `arch`. */
@@ -81,6 +84,7 @@ export async function refreshRoamBridgeSet({ arches = ARCHES, source = "prebuilt
 	artifacts.sort((a, b) => ARCHES.indexOf(a.arch) - ARCHES.indexOf(b.arch));
 	const manifest = {
 		generatedBy: "scripts/refresh-roam-bridge.mjs",
+		packageName: ROAM_PACKAGE_NAME,
 		source: "native/macos/bridge.swift",
 		protocolVersion,
 		artifacts,

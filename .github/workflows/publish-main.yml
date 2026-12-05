@@ -10,7 +10,10 @@
 #
 # Requires repository secret NPM_TOKEN: a granular access token with read/write on
 # the @roam-agent scope. Provenance attestation needs `id-token: write` and a
-# public repository; drop `--provenance` if the repository is private.
+# public repository; drop `--provenance` if the repository is private. Once the
+# package exists on npm, npm trusted publishing can replace the token: link this
+# workflow on the package settings page and delete the secret; the OIDC token is
+# then used automatically.
 
 name: Publish to npm
 
@@ -92,6 +95,16 @@ jobs:
             echo "::notice::$PKG@$VERSION is already on the registry; bump the version to release."
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require publish credentials
+        if: steps.version.outputs.publish == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::NPM_TOKEN is not set. Add a granular npm access token with read/write on the @roam-agent scope as the repository secret NPM_TOKEN (Settings -> Secrets and variables -> Actions -> New repository secret)."
+            exit 1
           fi
 
       - name: Publish

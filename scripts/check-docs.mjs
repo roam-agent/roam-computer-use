@@ -4,6 +4,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ROAM_REPO_URL, UPSTREAM_REPO_URL } from "../roam/identity.mjs";
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const docsRoot = resolve(root, "docs/content/docs");
 const modes = ["tutorials", "how-to-guides", "explanation", "reference"];
@@ -47,6 +49,8 @@ if (existsSync(macosDocPath)) {
 		"native/macos/bridge.swift",
 		"native/macos/agent_cursor.swift",
 		"src/platform/macos/helper.ts",
+		"roam/redirect.ts",
+		"roam/repair.ts",
 		"scripts/setup-helper.mjs",
 	].map((file) => readFileSync(resolve(root, file), "utf8")).join("\n");
 	const coverage = [
@@ -69,7 +73,13 @@ if (existsSync(macosDocPath)) {
 		if (!macosDoc.includes(symbol)) failures.push(`docs/content/docs/reference/platforms/macos/implementation.mdx: missing implementation coverage for ${symbol}`);
 	}
 	if (!macosDoc.includes("https://developer.apple.com/documentation/")) failures.push("docs/content/docs/reference/platforms/macos/implementation.mdx: platform claims need Apple documentation links");
-	if (!macosDoc.includes("https://github.com/injaneity/pi-computer-use/blob/main/native/macos/bridge.swift#L")) failures.push("docs/content/docs/reference/platforms/macos/implementation.mdx: implementation claims need source links");
+	// `native/macos/bridge.swift` is upstream-owned until the fork syncs the identifier
+	// rename into `native/`; its documentation block still anchors citations to upstream.
+	const sourceCitationPrefixes = [
+		`${ROAM_REPO_URL}/blob/main/native/macos/bridge.swift#L`,
+		`${UPSTREAM_REPO_URL}/blob/main/native/macos/bridge.swift#L`,
+	];
+	if (!sourceCitationPrefixes.some((prefix) => macosDoc.includes(prefix))) failures.push("docs/content/docs/reference/platforms/macos/implementation.mdx: implementation claims need source links");
 } else {
 	failures.push("Missing macOS implementation reference: docs/content/docs/reference/platforms/macos/implementation.mdx");
 }

@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+// Pre-commit scope gate for the roam fork of roam-computer-use.
+//
+// Same contract as the gate in the pi repo: upstream-owned code stays pristine so
+// upstream syncs never conflict, and every deliberate deviation lives in the
+// fork's own folder. Here that folder is `roam/` — the overlay that owns the
+// redirection wiring and the helper defect fixing.
+//
+// Two rules:
+//   1. A staged path must be fork-owned (a declared prefix or path below).
+//   2. A staged file that imports the overlay must be a declared seam, so a new
+//      override cannot sneak into upstream `src/` without being reviewed here.
+//
+// Merge commits don't run pre-commit, so "chore: sync with upstream/main" merges
+// stay possible; this gate covers everyday commits, cherry-picks, and amends.
+//
+// Test hook: `--files a,b,c` checks a synthetic path list instead of the index.
+
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+/** The fork's own folders. Everything the fork adds belongs in one of these. */
+const FORK_PREFIXES = [
+	"roam/", // the overlay itself: redirection wiring + defect fixing
+	"scripts/", // fork tooling: this gate, helper setup, docs generators
+	".husky/", // hook wiring for this gate
+	"prebuilt/macos/", // helper binaries the fork rebuilds when the protocol bumps
+	"docs/content/docs/reference/", // generated from source, must track moved files
+	".github/workflows/", // fork-only CI
+];
+
+/** Root files the fork owns outright. */
+const FORK_PATHS = new Set([
+	"package.json",
+	"package-lock.json",
+	"tsconfig.json",
+	"README.md",
+	"LICENSE",
+	"AGENTS.md",
+	"CONTRIBUTING.md",
+	".gitignore",
+]);
+
+/**
+ * Declared seams: upstream files the overlay is allowed to reach into.
+ * Each one must stay a thin delegation — the policy lives in `roam/`.
+ */
+const SEAM_PATHS = new Set([
+	// Owns socket transport and command framing; delegates install/protocol repair to roam/repair.ts.
+	"src/platform/macos/helper.ts",
+]);
+
+const OVERLAY_IMPORT_PATTERN = /\bfrom\s*["'][^"']*\broam\//;
+
+function stagedFiles() {
+	const result = spawnSync("git", ["diff", "--cached", "--name-only", "--diff-filter=ACDMRT"], { encoding: "utf8" });
+	if (result.error) {
+		console.error("check-fork-scope: could not list staged files:", result.error.message);
+		process.exit(2);
+	}
+	return result.stdout.split("\n").filter(Boolean);
+}
+
+function isForkOwned(file) {
+	return FORK_PATHS.has(file) || SEAM_PATHS.has(file) || FORK_PREFIXES.some((prefix) => file.startsWith(prefix));
+}
+
+/** Rule 2: only declared seams may import the overlay. */
+function undeclaredSeamImports(files) {
+	const violations = [];
+	for (const file of files) {
+		// Seams are the declared bridge; fork-owned files are the overlay itself.
+		if (isForkOwned(file)) continue;
+		if (!/\.(?:ts|mts|mjs|js|cjs|tsx)$/.test(file)) continue;
+		let source;
+		try {
+			source = readFileSync(path.resolve(file), "utf8");
+		} catch {
+			continue; // deleted in this commit: nothing to import
+		}
+		if (OVERLAY_IMPORT_PATTERN.test(source)) violations.push(file);
+	}
+	return violations;
+}
+
+function main() {
+	const filesArgIndex = process.argv.indexOf("--files");
+	const files = filesArgIndex === -1 ? stagedFiles() : (process.argv[filesArgIndex + 1] ?? "").split(",").filter(Boolean);
+
+	if (filesArgIndex === -1) {
+		const merging = spawnSync("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"], { stdio: "ignore" }).status === 0;
+		if (merging) process.exit(0);
+	}
+
+	const offScope = files.filter((file) => !isForkOwned(file));
+	const undeclaredSeams = undeclaredSeamImports(files);
+
+	if (offScope.length === 0 && undeclaredSeams.length === 0) process.exit(0);
+
+	if (offScope.length > 0) {
+		console.error("check-fork-scope: fork commits may only touch the fork's own paths:");
+		console.error(`  ${FORK_PREFIXES.join(", ")}`);
+		console.error("");
+		console.error("Off-scope staged files (restore them, or move the change into roam/ and declare a seam):");
+		for (const file of offScope) console.error(`  ${file}`);
+		console.error("");
+	}
+
+	if (undeclaredSeams.length > 0) {
+		console.error("check-fork-scope: these files import the roam/ overlay without being declared seams:");
+		for (const file of undeclaredSeams) console.error(`  ${file}`);
+		console.error("");
+		console.error("Declared seams (SEAM_PATHS):");
+		for (const file of SEAM_PATHS) console.error(`  ${file}`);
+		console.error("");
+		console.error("Keep upstream files delegating and put the override logic in roam/.");
+	}
+
+	console.error("Upstream syncs stay exempt: git does not run pre-commit on merge commits.");
+	process.exit(1);
+}
+
+main();

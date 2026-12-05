@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { rm } from "node:fs/promises";
 import { promisify } from "node:util";
+import { ROAM_APP_BUNDLE_NAME } from "../roam/identity.mjs";
 
 const execFileAsync = promisify(execFile);
 const expected = [
-	"package/prebuilt/macos/universal/pi-computer-use.app/Contents/MacOS/bridge",
+	`package/prebuilt/macos/universal/${ROAM_APP_BUNDLE_NAME}/Contents/MacOS/bridge`,
 	"package/prebuilt/windows/windows-bridge.exe",
 	"package/prebuilt/linux/x64/linux-bridge",
 	"package/prebuilt/linux/arm64/linux-bridge",

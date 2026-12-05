@@ -1,7 +1,7 @@
 {
   "$schema": "./reference-evidence.schema.json",
   "schemaVersion": 1,
-  "repositoryUrl": "https://github.com/injaneity/pi-computer-use/blob/main/",
+  "repositoryUrl": "https://github.com/roam-agent/roam-computer-use/blob/main/",
   "pages": [
     {
       "key": "reference/agent/contract",

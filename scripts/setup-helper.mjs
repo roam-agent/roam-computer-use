@@ -2,21 +2,31 @@
 
 import { createHash } from "node:crypto";
 import { spawn, execFile as execFileCallback } from "node:child_process";
-import { constants as fsConstants, createWriteStream, realpathSync } from "node:fs";
+import { constants as fsConstants, createWriteStream, existsSync, realpathSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveMacosHelperAppPath } from "../src/platform/macos/helper-path.mjs";
+import { resolveMacosHelperAppPath } from "../roam/helper-path.mjs";
+import { roamBridgePathForArch } from "./lib/roam-bridge.mjs";
+import {
+	ROAM_APP_BUNDLE_NAME,
+	ROAM_APP_NAME,
+	ROAM_BUNDLE_ID,
+	ROAM_LOCAL_SIGNING_COMMON_NAME,
+	ROAM_LOG_PREFIX,
+	ROAM_RELEASE_ASSET,
+	ROAM_REPO_SLUG,
+} from "../roam/identity.mjs";
 
 const execFile = promisify(execFileCallback);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const helperAppPath = resolveMacosHelperAppPath();
 const helperAppExecutablePath = path.join(helperAppPath, "Contents", "MacOS", "bridge");
 const helperSourceHashPath = path.join(helperAppPath, "Contents", "Resources", "source.sha256");
-const helperBundleId = "com.injaneity.pi-computer-use";
+const helperBundleId = ROAM_BUNDLE_ID;
 const windowsCrateDir = path.join(rootDir, "native", "windows", "bridge-rs");
 const windowsHelperDestPath = process.env.PI_COMPUTER_USE_WINDOWS_HELPER_PATH || path.join(os.homedir(), ".pi", "agent", "helpers", "pi-computer-use", "windows-bridge.exe");
 const linuxCrateDir = path.join(rootDir, "native", "linux", "bridge-rs");
@@ -24,9 +34,11 @@ const linuxHelperDestPath = process.env.PI_COMPUTER_USE_LINUX_HELPER_PATH || pat
 const helperSourcePaths = ["activity_glow.swift", "agent_cursor.swift", "agent_cursor_motion.swift", "bridge.swift"]
 	.map((file) => path.join(rootDir, "native", "macos", file));
 const packageJsonPath = path.join(rootDir, "package.json");
-const releaseRepo = "injaneity/pi-computer-use";
-const localCodeSignCommonName = "pi-computer-use Local Signing (com.injaneity.pi-computer-use)";
-const localSigningLockPath = path.join(os.tmpdir(), `pi-computer-use-local-signing-${typeof process.getuid === "function" ? process.getuid() : "user"}.lock`);
+const releaseRepo = ROAM_REPO_SLUG;
+// X.509 commonName is capped at 64 characters, so the identity names the app and
+// its organization rather than repeating the full bundle id.
+const localCodeSignCommonName = ROAM_LOCAL_SIGNING_COMMON_NAME;
+const localSigningLockPath = path.join(os.tmpdir(), `${ROAM_APP_NAME}-local-signing-${typeof process.getuid === "function" ? process.getuid() : "user"}.lock`);
 
 const args = new Set(process.argv.slice(2));
 const isPostinstall = args.has("--postinstall");
@@ -45,22 +57,26 @@ const archTriples = {
 };
 const deploymentTarget = "14.0";
 const frameworks = ["ApplicationServices", "AppKit", "ScreenCaptureKit", "Foundation", "SwiftUI"];
-const defaultCodeSignIdentifier = "com.injaneity.pi-computer-use";
+const defaultCodeSignIdentifier = ROAM_BUNDLE_ID;
 
 function normalizeArch(arch) {
 	if (arch === "arm64" || arch === "x64") return arch;
 	throw new Error(`Unsupported architecture '${arch}'. Supported: arm64, x64.`);
 }
 
-function prebuiltPathForArch(arch) {
+// The fork ships its own set in roam/bridge so an upstream prebuilt sync cannot
+// silently reinstate upstream artifacts; prebuilt/ stays the fallback.
+export function bridgeSourcePathForArch(arch) {
+	const forkBridge = roamBridgePathForArch(arch);
+	if (existsSync(forkBridge)) return forkBridge;
 	return path.join(rootDir, "prebuilt", "macos", arch, "bridge");
 }
 
 function prebuiltAppPathForArch(arch) {
-	return path.join(rootDir, "prebuilt", "macos", arch, "pi-computer-use.app");
+	return path.join(rootDir, "prebuilt", "macos", arch, ROAM_APP_BUNDLE_NAME);
 }
 
-const releaseAssetName = "pi-computer-use.app.zip";
+const releaseAssetName = ROAM_RELEASE_ASSET;
 
 async function packageVersion() {
 	const packageJson = JSON.parse(await fs.readFile(packageJsonPath, "utf8"));
@@ -129,7 +145,7 @@ async function run(command, commandArgs) {
 }
 
 function moduleCachePath(arch) {
-	return path.join(os.tmpdir(), `pi-computer-use-swift-module-cache-${arch}`);
+	return path.join(os.tmpdir(), `${ROAM_APP_NAME}-swift-module-cache-${arch}`);
 }
 
 async function commandOutput(command, commandArgs) {
@@ -171,13 +187,13 @@ async function verifySha256(filePath, expected) {
 }
 
 async function findExtractedHelperApp(extractDir) {
-	const direct = path.join(extractDir, "pi-computer-use.app");
+	const direct = path.join(extractDir, ROAM_APP_BUNDLE_NAME);
 	if (await exists(direct)) return direct;
 	const entries = await fs.readdir(extractDir, { withFileTypes: true });
 	for (const entry of entries) {
 		if (!entry.isDirectory()) continue;
 		const entryPath = path.join(extractDir, entry.name);
-		if (entry.name === "pi-computer-use.app") return entryPath;
+		if (entry.name === ROAM_APP_BUNDLE_NAME) return entryPath;
 		const nested = await findExtractedHelperApp(entryPath);
 		if (nested) return nested;
 	}
@@ -188,7 +204,7 @@ async function downloadReleaseHelperApp() {
 	const version = await packageVersion();
 	const tag = `v${version}`;
 	const checksums = await releaseChecksums(tag).catch(() => new Map());
-	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-release-helper-"));
+	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `${ROAM_APP_NAME}-release-helper-`));
 	try {
 		const zipPath = path.join(tempDir, releaseAssetName);
 		await downloadFile(githubReleaseUrl(tag, releaseAssetName), zipPath);
@@ -198,7 +214,7 @@ async function downloadReleaseHelperApp() {
 		await fs.mkdir(extractDir, { recursive: true });
 		await run("/usr/bin/ditto", ["-x", "-k", zipPath, extractDir]);
 		const appPath = await findExtractedHelperApp(extractDir);
-		if (!appPath) throw new Error(`missing pi-computer-use.app in ${releaseAssetName}`);
+		if (!appPath) throw new Error(`missing ${ROAM_APP_BUNDLE_NAME} in ${releaseAssetName}`);
 		return { appPath, tempDir, assetName: releaseAssetName, tag };
 	} catch (error) {
 		await fs.rm(tempDir, { force: true, recursive: true }).catch(() => {});
@@ -284,8 +300,8 @@ async function ensureLocalSigningIdentity() {
 async function createLocalSigningIdentity() {
 	const keychain = await loginKeychainPath();
 	if (!keychain) return undefined;
-	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-signing-"));
-	const password = `pi-computer-use-local-${process.pid}-${Date.now()}`;
+	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `${ROAM_APP_NAME}-signing-`));
+	const password = `${ROAM_APP_NAME}-local-${process.pid}-${Date.now()}`;
 	try {
 		const configPath = path.join(tempDir, "req.cnf");
 		await fs.writeFile(configPath, [
@@ -314,7 +330,7 @@ async function createLocalSigningIdentity() {
 		if (!identity) throw new Error("Imported local signing certificate is not a valid code-signing identity.");
 		return identity;
 	} catch (error) {
-		console.warn(`[pi-computer-use] could not create a valid local signing identity: ${error instanceof Error ? error.message : String(error)}`);
+		console.warn(`${ROAM_LOG_PREFIX} could not create a valid local signing identity: ${error instanceof Error ? error.message : String(error)}`);
 		return undefined;
 	} finally {
 		await fs.rm(tempDir, { force: true, recursive: true }).catch(() => {});
@@ -335,9 +351,9 @@ async function signHelper(outputPath, identifier = defaultCodeSignIdentifier) {
 	const commandArgs = ["--force", "--deep", "-i", identifier, "--timestamp=none", "--sign", identity, outputPath];
 	await run("codesign", commandArgs);
 	if (identity === "-") {
-		console.warn("[pi-computer-use] warning: signed helper ad-hoc; macOS may require permission review after native helper changes. Release installs should use a Developer ID-signed helper app.");
+		console.warn(`${ROAM_LOG_PREFIX} warning: signed helper ad-hoc; macOS may require permission review after native helper changes. Release installs should use a Developer ID-signed helper app.`);
 	} else if (identity === await findLocalSigningIdentity()) {
-		console.log(`[pi-computer-use] signed ${outputPath} with local identity '${localCodeSignCommonName}'. macOS may still require permission review after local rebuilds.`);
+		console.log(`${ROAM_LOG_PREFIX} signed ${outputPath} with local identity '${localCodeSignCommonName}'. macOS may still require permission review after local rebuilds.`);
 	}
 	return identity;
 }
@@ -395,8 +411,8 @@ async function installHelperApp(sourcePath) {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>${helperBundleId}</string>
-<key>CFBundleName</key><string>pi-computer-use</string>
-<key>CFBundleDisplayName</key><string>pi-computer-use</string>
+<key>CFBundleName</key><string>${ROAM_APP_NAME}</string>
+<key>CFBundleDisplayName</key><string>${ROAM_APP_NAME}</string>
 <key>CFBundleExecutable</key><string>bridge</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
@@ -474,20 +490,20 @@ async function setupWindowsHelper() {
 	if (await exists(prebuiltPath)) {
 		const { changed } = await copyIfChanged(prebuiltPath, windowsHelperDestPath);
 		console.log(changed
-			? `[pi-computer-use] installed Windows helper from prebuilt to ${windowsHelperDestPath}`
-			: `[pi-computer-use] Windows helper already up to date at ${windowsHelperDestPath}`);
+			? `${ROAM_LOG_PREFIX} installed Windows helper from prebuilt to ${windowsHelperDestPath}`
+			: `${ROAM_LOG_PREFIX} Windows helper already up to date at ${windowsHelperDestPath}`);
 		return;
 	}
 
 	if (allowBuildFallback) {
-		console.log("[pi-computer-use] Windows prebuilt helper missing; attempting source build with cargo...");
+		console.log(`${ROAM_LOG_PREFIX} Windows prebuilt helper missing; attempting source build with cargo...`);
 		await run("cargo", ["build", "--release", "--manifest-path", path.join(windowsCrateDir, "Cargo.toml")]);
 		const { exePath, binPath } = windowsBinaryPath();
 		const cargoOutput = (await exists(exePath)) ? exePath : (await exists(binPath)) ? binPath : exePath;
 		const { changed } = await copyIfChanged(cargoOutput, windowsHelperDestPath);
 		console.log(changed
-			? `[pi-computer-use] built and installed Windows helper at ${windowsHelperDestPath}`
-			: `[pi-computer-use] Windows helper already up to date at ${windowsHelperDestPath}`);
+			? `${ROAM_LOG_PREFIX} built and installed Windows helper at ${windowsHelperDestPath}`
+			: `${ROAM_LOG_PREFIX} Windows helper already up to date at ${windowsHelperDestPath}`);
 		return;
 	}
 
@@ -502,16 +518,16 @@ async function setupLinuxHelper() {
 	const prebuiltPath = path.join(rootDir, "prebuilt", "linux", arch, "linux-bridge");
 	if (await exists(prebuiltPath)) {
 		const { changed } = await copyIfChanged(prebuiltPath, linuxHelperDestPath);
-		console.log(changed ? `[pi-computer-use] installed Linux helper (${arch}) from prebuilt to ${linuxHelperDestPath}` : `[pi-computer-use] Linux helper already up to date at ${linuxHelperDestPath}`);
+		console.log(changed ? `${ROAM_LOG_PREFIX} installed Linux helper (${arch}) from prebuilt to ${linuxHelperDestPath}` : `${ROAM_LOG_PREFIX} Linux helper already up to date at ${linuxHelperDestPath}`);
 		return;
 	}
 	if (allowLinuxBuildFallback) {
 		if (process.platform !== "linux") throw new Error("The Linux helper source fallback must be built on Linux.");
-		console.log("[pi-computer-use] Linux prebuilt helper missing; attempting source build with cargo...");
+		console.log(`${ROAM_LOG_PREFIX} Linux prebuilt helper missing; attempting source build with cargo...`);
 		await run("cargo", ["build", "--release", "--manifest-path", path.join(linuxCrateDir, "Cargo.toml")]);
 		const cargoOutput = path.join(linuxCrateDir, "target", "release", "linux-bridge");
 		const { changed } = await copyIfChanged(cargoOutput, linuxHelperDestPath);
-		console.log(changed ? `[pi-computer-use] built and installed Linux helper at ${linuxHelperDestPath}` : `[pi-computer-use] Linux helper already up to date at ${linuxHelperDestPath}`);
+		console.log(changed ? `${ROAM_LOG_PREFIX} built and installed Linux helper at ${linuxHelperDestPath}` : `${ROAM_LOG_PREFIX} Linux helper already up to date at ${linuxHelperDestPath}`);
 		return;
 	}
 	throw new Error(`No Linux prebuilt helper found for ${arch} at ${prebuiltPath}. Run node scripts/build-native.mjs --platform linux to build, or set PI_COMPUTER_USE_ALLOW_BUILD=1 to build at install time.`);
@@ -530,10 +546,10 @@ async function setup() {
 
 	if (process.platform !== "darwin") {
 		if (isPostinstall) {
-			console.warn("[pi-computer-use] skipping helper setup: platform is not macOS.");
+			console.warn(`${ROAM_LOG_PREFIX} skipping helper setup: platform is not macOS.`);
 			return;
 		}
-		throw new Error("pi-computer-use helper is supported on macOS, Windows, and Linux. Use the matching --platform option.");
+		throw new Error(`${ROAM_APP_NAME} helper is supported on macOS, Windows, and Linux. Use the matching --platform option.`);
 	}
 
 	const arch = normalizeArch(process.arch);
@@ -544,7 +560,7 @@ async function setup() {
 	const prebuiltAppPath = (await exists(universalAppPath))
 		? universalAppPath
 		: prebuiltAppPathForArch(arch);
-	const prebuiltPath = prebuiltPathForArch(arch);
+	const prebuiltPath = bridgeSourcePathForArch(arch);
 	const prebuiltAppExists = await exists(prebuiltAppPath);
 	const prebuiltExists = await exists(prebuiltPath);
 
@@ -552,8 +568,8 @@ async function setup() {
 		const installed = await installPrebuiltHelperApp(prebuiltAppPath);
 		console.log(
 			installed
-				? `[pi-computer-use] installed pre-signed helper app (${arch}) at ${helperAppPath}`
-				: `[pi-computer-use] pre-signed helper app (${arch}) already current at ${helperAppPath}`,
+				? `${ROAM_LOG_PREFIX} installed pre-signed helper app (${arch}) at ${helperAppPath}`
+				: `${ROAM_LOG_PREFIX} pre-signed helper app (${arch}) already current at ${helperAppPath}`,
 		);
 		return;
 	}
@@ -562,8 +578,8 @@ async function setup() {
 		const installed = await installHelperApp(prebuiltPath);
 		console.log(
 			installed
-				? `[pi-computer-use] installed helper app (${arch}) at ${helperAppPath}`
-				: `[pi-computer-use] helper app (${arch}) already current at ${helperAppPath}`,
+				? `${ROAM_LOG_PREFIX} installed helper app (${arch}) at ${helperAppPath}`
+				: `${ROAM_LOG_PREFIX} helper app (${arch}) already current at ${helperAppPath}`,
 		);
 		return;
 	}
@@ -574,27 +590,27 @@ async function setup() {
 			const installed = await installPrebuiltHelperApp(releaseHelper.appPath);
 			console.log(
 				installed
-					? `[pi-computer-use] installed signed helper app from GitHub Release ${releaseHelper.tag} (${releaseHelper.assetName}) at ${helperAppPath}`
-					: `[pi-computer-use] signed helper app from GitHub Release ${releaseHelper.tag} (${releaseHelper.assetName}) already current at ${helperAppPath}`,
+					? `${ROAM_LOG_PREFIX} installed signed helper app from GitHub Release ${releaseHelper.tag} (${releaseHelper.assetName}) at ${helperAppPath}`
+					: `${ROAM_LOG_PREFIX} signed helper app from GitHub Release ${releaseHelper.tag} (${releaseHelper.assetName}) already current at ${helperAppPath}`,
 			);
 		} finally {
 			await fs.rm(releaseHelper.tempDir, { force: true, recursive: true }).catch(() => {});
 		}
 		return;
 	} catch (error) {
-		console.warn(`[pi-computer-use] signed helper release download unavailable: ${error instanceof Error ? error.message : String(error)}`);
+		console.warn(`${ROAM_LOG_PREFIX} signed helper release download unavailable: ${error instanceof Error ? error.message : String(error)}`);
 	}
 
 	if (allowBuildFallback) {
-		const tempPath = path.join(os.tmpdir(), `pi-computer-use-bridge-${process.pid}-${Date.now()}`);
+		const tempPath = path.join(os.tmpdir(), `${ROAM_APP_NAME}-bridge-${process.pid}-${Date.now()}`);
 		try {
-			console.log("[pi-computer-use] prebuilt helper missing; attempting source build with xcrun swiftc...");
+			console.log(`${ROAM_LOG_PREFIX} prebuilt helper missing; attempting source build with xcrun swiftc...`);
 			await buildHelper(arch, tempPath);
 			const installed = await installHelperApp(tempPath);
 			console.log(
 				installed
-					? `[pi-computer-use] built helper app at ${helperAppPath}`
-					: `[pi-computer-use] built helper app; installed app already current at ${helperAppPath}`,
+					? `${ROAM_LOG_PREFIX} built helper app at ${helperAppPath}`
+					: `${ROAM_LOG_PREFIX} built helper app; installed app already current at ${helperAppPath}`,
 			);
 		} finally {
 			await fs.rm(tempPath, { force: true }).catch(() => {});
@@ -610,7 +626,7 @@ async function setup() {
 const isMain = process.argv[1] && realpathSync(path.resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url));
 if (isMain) setup().catch((error) => {
 	if (isPostinstall) {
-		console.warn(`[pi-computer-use] postinstall helper setup skipped: ${error instanceof Error ? error.message : String(error)}`);
+		console.warn(`${ROAM_LOG_PREFIX} postinstall helper setup skipped: ${error instanceof Error ? error.message : String(error)}`);
 		process.exit(0);
 	}
 

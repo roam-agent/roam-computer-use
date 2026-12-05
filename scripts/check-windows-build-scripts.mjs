@@ -20,13 +20,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ROAM_APP_BUNDLE_NAME, ROAM_APP_NAME } from "../roam/identity.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const TEST_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "pi-computer-use-script-test-"));
-const TEST_HELPER_APP = path.join(TEST_ROOT, "pi-computer-use.app");
+const TEST_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), `${ROAM_APP_NAME}-script-test-`));
+const TEST_HELPER_APP = path.join(TEST_ROOT, ROAM_APP_BUNDLE_NAME);
 const TEST_WINDOWS_HELPER = path.join(TEST_ROOT, "windows-bridge.exe");
-const LIVE_HELPER = "/Applications/pi-computer-use.app/Contents/MacOS/bridge";
+const LIVE_HELPER = `/Applications/${ROAM_APP_BUNDLE_NAME}/Contents/MacOS/bridge`;
 
 function fileFingerprint(filePath) {
   if (!fs.existsSync(filePath)) return "missing";

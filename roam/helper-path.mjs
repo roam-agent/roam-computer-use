@@ -2,7 +2,9 @@ import { accessSync, constants as fsConstants, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const HELPER_APP_NAME = "pi-computer-use.app";
+import { ROAM_APP_BUNDLE_NAME } from "./identity.mjs";
+
+const HELPER_APP_NAME = ROAM_APP_BUNDLE_NAME;
 const SYSTEM_HELPER_APP_PATH = path.join("/Applications", HELPER_APP_NAME);
 
 /**

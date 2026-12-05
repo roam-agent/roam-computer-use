@@ -1,0 +1,13 @@
+#!/bin/sh
+
+# Fork scope gate: staged paths must stay inside the fork's own overlay (`roam/`)
+# plus its declared wiring, so upstream `src/`, `extensions/`, and `native/` stay
+# pristine for upstream syncs. Merge commits are exempt — git does not run
+# pre-commit on them.
+node scripts/check-fork-scope.mjs
+if [ $? -ne 0 ]; then
+  echo "❌ Fork scope check failed. Move the override logic into roam/ or declare a seam."
+  exit 1
+fi
+
+echo "✅ Fork scope check passed."

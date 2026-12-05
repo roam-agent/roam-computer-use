@@ -12,6 +12,7 @@
   },
   "include": [
     "extensions/**/*.ts",
+    "roam/**/*.ts",
     "src/**/*.ts"
   ]
 }

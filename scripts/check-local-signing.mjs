@@ -5,13 +5,14 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ensureIdentityOnce, parseCodeSigningIdentities, withDirectoryLock } from "./setup-helper.mjs";
+import { ROAM_APP_NAME, ROAM_LOCAL_SIGNING_COMMON_NAME } from "../roam/identity.mjs";
 
 const sample = `
 Policy: Code Signing
   Matching identities
-  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "pi-computer-use Local Signing (com.injaneity.pi-computer-use)" (CSSMERR_TP_NOT_TRUSTED)
-  2) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "pi-computer-use Local Signing" (CSSMERR_TP_NOT_TRUSTED)
-  3) CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "pi-computer-use Local Signing (com.injaneity.pi-computer-use)" (CSSMERR_TP_NOT_TRUSTED)
+  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "${ROAM_LOCAL_SIGNING_COMMON_NAME}" (CSSMERR_TP_NOT_TRUSTED)
+  2) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "${ROAM_APP_NAME} Local Signing" (CSSMERR_TP_NOT_TRUSTED)
+  3) CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "${ROAM_LOCAL_SIGNING_COMMON_NAME}" (CSSMERR_TP_NOT_TRUSTED)
      3 identities found
 `;
 
@@ -23,7 +24,7 @@ assert.deepEqual(parseCodeSigningIdentities(sample), [
 const setupCopy = await fs.readFile(new URL("./setup-helper.mjs", import.meta.url), "utf8");
 assert.doesNotMatch(setupCopy, /tccutil[\s\S]{0,80}reset|resetTcc/i);
 
-const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-signing-test-"));
+const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `${ROAM_APP_NAME}-signing-test-`));
 const lockPath = path.join(tempDir, "identity.lock");
 let identity;
 let createCount = 0;

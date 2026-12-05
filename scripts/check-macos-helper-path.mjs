@@ -2,11 +2,12 @@
 
 import assert from "node:assert/strict";
 import path from "node:path";
-import { resolveMacosHelperAppPath } from "../src/platform/macos/helper-path.mjs";
+import { resolveMacosHelperAppPath } from "../roam/helper-path.mjs";
+import { ROAM_APP_BUNDLE_NAME } from "../roam/identity.mjs";
 
 const homeDir = path.join(path.sep, "Users", "standard-user");
-const systemHelperAppPath = path.join(path.sep, "Applications", "pi-computer-use.app");
-const userHelperAppPath = path.join(homeDir, "Applications", "pi-computer-use.app");
+const systemHelperAppPath = path.join(path.sep, "Applications", ROAM_APP_BUNDLE_NAME);
+const userHelperAppPath = path.join(homeDir, "Applications", ROAM_APP_BUNDLE_NAME);
 
 assert.equal(
 	resolveMacosHelperAppPath({ env: { PI_COMPUTER_USE_HELPER_APP_PATH: "/tmp/custom-helper.app" }, homeDir }),

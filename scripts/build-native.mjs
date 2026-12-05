@@ -5,6 +5,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ROAM_APP_NAME, ROAM_BUNDLE_ID } from "../roam/identity.mjs";
+import { refreshRoamBridgeSet } from "./lib/roam-bridge.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const macosSourcePaths = [
@@ -22,7 +24,7 @@ const archTriples = {
 };
 const deploymentTarget = "14.0";
 const frameworks = ["ApplicationServices", "AppKit", "ScreenCaptureKit", "Foundation", "SwiftUI"];
-const defaultCodeSignIdentifier = "com.injaneity.pi-computer-use";
+const defaultCodeSignIdentifier = ROAM_BUNDLE_ID;
 
 async function exists(filePath) {
 	try {
@@ -70,7 +72,7 @@ function defaultOutputPath(arch) {
 }
 
 function moduleCachePath(arch) {
-	return path.join(os.tmpdir(), `pi-computer-use-swift-module-cache-${arch}`);
+	return path.join(os.tmpdir(), `${ROAM_APP_NAME}-swift-module-cache-${arch}`);
 }
 
 function swiftArgsForArch(arch, outputPath) {
@@ -117,7 +119,7 @@ async function buildForArch(arch, outputPath) {
 }
 
 async function buildUniversal(outputPath) {
-	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-build-"));
+	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `${ROAM_APP_NAME}-build-`));
 	const x64Output = path.join(tempDir, "bridge-x64");
 	const arm64Output = path.join(tempDir, "bridge-arm64");
 	await buildForArch("x64", x64Output);
@@ -260,6 +262,8 @@ async function main() {
 		for (const nextArch of ["x64", "arm64"]) {
 			await buildForArch(nextArch, defaultOutputPath(nextArch));
 		}
+		await refreshRoamBridgeSet();
+		console.log("Refreshed roam/bridge from the fresh builds.");
 		return;
 	}
 
@@ -270,6 +274,10 @@ async function main() {
 	}
 
 	await buildForArch(arch, outputPath);
+	if (!outputArg && arch !== "universal") {
+		await refreshRoamBridgeSet({ arches: [arch] });
+		console.log(`Refreshed roam/bridge for ${arch}.`);
+	}
 }
 
 main().catch((error) => {

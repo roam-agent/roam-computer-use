@@ -1,10 +1,10 @@
-# pi-computer-use
+# roam-computer-use
 
 <p align="center">
-  <img src="./assets/logo/logo3.png" width="50%" alt="pi-computer-use">
+  <img src="./assets/logo/logo3.png" width="50%" alt="roam-computer-use">
 </p>
 
-`pi-computer-use` lets AI agents use desktop apps on macOS, Windows, and Linux.
+`roam-computer-use` lets AI agents use desktop apps on macOS, Windows, and Linux.
 
 The macOS helper requires macOS 14 or newer; the [macOS reference](./docs/content/docs/reference/platforms/macos/implementation.mdx) maps each platform claim to Apple documentation and the implementation.
 
@@ -27,19 +27,19 @@ In short: it gives an agent a controlled way to operate desktop software.
 
 ## What this package is not
 
-`pi-computer-use` is not a replacement for app APIs or MCP servers. If an app has a reliable direct integration, use that first.
+`roam-computer-use` is not a replacement for app APIs or MCP servers. If an app has a reliable direct integration, use that first.
 
 Computer use is most helpful when the only available interface is the app on screen.
 
 ## Install
 
 ```bash
-pi install npm:@injaneity/pi-computer-use
+pi install npm:@roam-agent/roam-computer-use
 ```
 
 Start Pi and complete the platform setup flow.
 
-On macOS, the runtime installs the helper per user at `~/Applications/pi-computer-use.app` and requests Accessibility and Screen Recording. Existing writable system-wide installs remain at `/Applications/pi-computer-use.app`. Enable both grants for that app in System Settings, then choose Recheck. The [macOS reference](./docs/content/docs/reference/platforms/macos/accessibility.mdx#trust-and-permission) documents the exact APIs and avoids relying on version-specific pane labels.
+On macOS, the runtime installs the helper per user at `~/Applications/roam-computer-use.app` and requests Accessibility and Screen Recording. Existing writable system-wide installs remain at `/Applications/roam-computer-use.app`. Enable both grants for that app in System Settings, then choose Recheck. The [macOS reference](./docs/content/docs/reference/platforms/macos/accessibility.mdx#trust-and-permission) documents the exact APIs and avoids relying on version-specific pane labels.
 
 On Windows, use an interactive desktop session. Windows support uses the platform accessibility APIs and does not use the macOS helper app.
 

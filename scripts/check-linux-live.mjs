@@ -7,6 +7,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ROAM_APP_NAME } from "../roam/identity.mjs";
 
 if (process.env.PI_CU_LIVE !== "1") {
 	throw new Error("Live Linux E2E is disabled. Set PI_CU_LIVE=1 to run it explicitly.");
@@ -39,7 +40,7 @@ async function runInsideSession() {
 	];
 	for (const executable of required) await fs.access(executable, fsConstants.X_OK);
 
-	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-linux-live-"));
+	const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `${ROAM_APP_NAME}-linux-live-`));
 	const processes = [];
 	const display = await unusedDisplay();
 	const env = {

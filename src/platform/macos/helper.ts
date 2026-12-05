@@ -1,24 +1,30 @@
 import { spawn } from "node:child_process";
-import { constants as fsConstants } from "node:fs";
-import { access, mkdir, realpath } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+// Fork overlay: redirection wiring and helper defect fixing live outside upstream `src/`.
+import {
+	ROAM_HELPER_APP_EXECUTABLE_PATH,
+	ROAM_HELPER_APP_PATH,
+	ROAM_HELPER_BUNDLE_ID,
+	ROAM_HELPER_SETUP_TIMEOUT_MS,
+	ROAM_HELPER_SOCKET_PATH,
+	createHelperRepair,
+	isExecutable,
+	usingRedirectedHelperSocket,
+} from "../../../roam/index.ts";
 import { toBoolean, toFiniteNumber, toOptionalString } from "../coerce.ts";
 import type { PlatformDiagnostics } from "../types.ts";
-import { resolveMacosHelperAppPath } from "./helper-path.mjs";
 
 const COMMAND_TIMEOUT_MS = 15_000;
-const HELPER_PROTOCOL_VERSION = 7;
-const HELPER_SETUP_TIMEOUT_MS = 60_000;
 
-export const HELPER_BUNDLE_ID = "com.injaneity.pi-computer-use";
-export const HELPER_APP_PATH = resolveMacosHelperAppPath();
-export const HELPER_APP_EXECUTABLE_PATH = path.join(HELPER_APP_PATH, "Contents", "MacOS", "bridge");
-const DEFAULT_HELPER_SOCKET_PATH = path.join(os.homedir(), "Library", "Caches", "pi-computer-use", "bridge.sock");
-export const HELPER_SOCKET_PATH = process.env.PI_CU_SOCKET_PATH ?? DEFAULT_HELPER_SOCKET_PATH;
-const usingExternalHelperSocket = HELPER_SOCKET_PATH !== DEFAULT_HELPER_SOCKET_PATH;
+// Backwards-compatible aliases so `src/` consumers keep importing one module.
+export const HELPER_BUNDLE_ID = ROAM_HELPER_BUNDLE_ID;
+export const HELPER_APP_PATH = ROAM_HELPER_APP_PATH;
+export const HELPER_APP_EXECUTABLE_PATH = ROAM_HELPER_APP_EXECUTABLE_PATH;
+export const HELPER_SOCKET_PATH = ROAM_HELPER_SOCKET_PATH;
+const usingExternalHelperSocket = usingRedirectedHelperSocket;
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SETUP_HELPER_SCRIPT = path.join(PACKAGE_ROOT, "scripts", "setup-helper.mjs");
@@ -54,24 +60,6 @@ async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 		};
 		signal?.addEventListener("abort", onAbort, { once: true });
 	}).finally(() => signal?.throwIfAborted?.());
-}
-
-async function isExecutable(filePath: string): Promise<boolean> {
-	try {
-		await access(filePath, fsConstants.X_OK);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-async function isResolvedHelperExecutable(filePath?: string): Promise<boolean> {
-	if (!filePath) return true;
-	const [actualPath, expectedPath] = await Promise.all([
-		realpath(filePath).catch(() => path.resolve(filePath)),
-		realpath(HELPER_APP_EXECUTABLE_PATH).catch(() => path.resolve(HELPER_APP_EXECUTABLE_PATH)),
-	]);
-	return actualPath === expectedPath;
 }
 
 export async function runProcess(
@@ -141,29 +129,36 @@ export class MacosHelperClient {
 	private requestSequence = 0;
 	private diagnosticsCache?: PlatformDiagnostics;
 
+	// Fork overlay: install/protocol repair policy lives in `roam/repair.ts`.
+	private readonly repair = createHelperRepair({
+		reinstall: async (signal) => {
+			// Re-enter Electron and Bun standalone hosts as their JavaScript runtimes.
+			await runProcess(process.execPath, [SETUP_HELPER_SCRIPT, "--runtime"], ROAM_HELPER_SETUP_TIMEOUT_MS, signal, {
+				...process.env,
+				ELECTRON_RUN_AS_NODE: "1",
+				BUN_BE_BUN: "1",
+			});
+			if (!(await isExecutable(ROAM_HELPER_APP_EXECUTABLE_PATH))) {
+				throw new Error(`Failed to install pi-computer-use helper app at ${ROAM_HELPER_APP_PATH}.`);
+			}
+		},
+		restart: async (signal) => {
+			await this.restart(signal);
+		},
+		readDiagnostics: async (signal) => {
+			return await this.diagnosticsCommand(signal);
+		},
+		markDaemonUnavailable: () => {
+			this.daemonAvailable = false;
+		},
+	});
+
 	get diagnostics(): PlatformDiagnostics | undefined {
 		return this.diagnosticsCache;
 	}
 
 	async ensureInstalled(signal?: AbortSignal): Promise<void> {
-		if (usingExternalHelperSocket) return;
-		// Installation is a deployment/repair operation, not part of every new
-		// agent process's hot path. Protocol compatibility is checked against the
-		// live daemon immediately afterwards.
-		if (await isExecutable(HELPER_APP_EXECUTABLE_PATH)) {
-			return;
-		}
-
-		// Re-enter Electron and Bun standalone hosts as their JavaScript runtimes.
-		await runProcess(process.execPath, [SETUP_HELPER_SCRIPT, "--runtime"], HELPER_SETUP_TIMEOUT_MS, signal, {
-			...process.env,
-			ELECTRON_RUN_AS_NODE: "1",
-			BUN_BE_BUN: "1",
-		});
-
-		if (!(await isExecutable(HELPER_APP_EXECUTABLE_PATH))) {
-			throw new Error(`Failed to install pi-computer-use helper app at ${HELPER_APP_PATH}.`);
-		}
+		await this.repair.ensureInstalled(signal);
 	}
 
 	async launchDaemon(signal?: AbortSignal): Promise<void> {
@@ -267,24 +262,8 @@ export class MacosHelperClient {
 	}
 
 	async ensureProtocol(signal?: AbortSignal): Promise<PlatformDiagnostics> {
-		let diagnostics = await this.diagnosticsCommand(signal);
-		const executableMatches = await isResolvedHelperExecutable(diagnostics.executablePath);
-		if (diagnostics.protocolVersion === HELPER_PROTOCOL_VERSION && executableMatches) return diagnostics;
-
-		// The helper daemon outlives Pi, so restarting/reloading Pi alone does not
-		// replace a stale daemon or one launched from the legacy system location.
-		// Stop it through the backwards-compatible command channel and relaunch
-		// the exact app bundle that ensureInstalled() resolved.
-		await this.restart(signal);
-		diagnostics = await this.diagnosticsCommand(signal);
-		const relaunchedExecutableMatches = await isResolvedHelperExecutable(diagnostics.executablePath);
-		if (diagnostics.protocolVersion !== HELPER_PROTOCOL_VERSION || !relaunchedExecutableMatches) {
-			this.daemonAvailable = false;
-			throw new Error(
-				`pi-computer-use helper mismatch after relaunch: expected protocol ${HELPER_PROTOCOL_VERSION} and executable ${HELPER_APP_EXECUTABLE_PATH}; got protocol ${diagnostics.protocolVersion} and executable ${diagnostics.executablePath ?? "unknown"}. Reinstall or rebuild the helper app at ${HELPER_APP_PATH}.`,
-			);
-		}
-		return diagnostics;
+		// Defect fixing (detect -> relaunch -> reinstall -> re-verify) is owned by the fork overlay.
+		return await this.repair.ensureProtocol(signal);
 	}
 }
 

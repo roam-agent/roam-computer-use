@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ROAM_APP_NAME } from "../roam/identity.mjs";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(scriptsDir, "..");
@@ -33,20 +34,30 @@ assert.ok(pkg.files.includes("native/linux/bridge-rs"));
 assert.ok(pkg.files.includes("prebuilt/linux"));
 assert.equal(pkg.scripts["build:linux"], "node scripts/build-native.mjs --platform linux");
 
-const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-linux-scripts-"));
+const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `${ROAM_APP_NAME}-linux-scripts-`));
 const helperDest = path.join(tempDir, "linux-bridge");
 try {
 	const fixtureScriptsDir = path.join(tempDir, "scripts");
-	const fixtureHelperPathDir = path.join(tempDir, "src", "platform", "macos");
+	const fixtureScriptsLibDir = path.join(fixtureScriptsDir, "lib");
+	const fixtureHelperPathDir = path.join(tempDir, "roam");
 	await Promise.all([
 		fs.mkdir(fixtureScriptsDir, { recursive: true }),
+		fs.mkdir(fixtureScriptsLibDir, { recursive: true }),
 		fs.mkdir(fixtureHelperPathDir, { recursive: true }),
 	]);
 	await Promise.all([
 		fs.copyFile(path.join(scriptsDir, "setup-helper.mjs"), path.join(fixtureScriptsDir, "setup-helper.mjs")),
 		fs.copyFile(
-			path.join(rootDir, "src", "platform", "macos", "helper-path.mjs"),
+			path.join(scriptsDir, "lib", "roam-bridge.mjs"),
+			path.join(fixtureScriptsLibDir, "roam-bridge.mjs"),
+		),
+		fs.copyFile(
+			path.join(rootDir, "roam", "helper-path.mjs"),
 			path.join(fixtureHelperPathDir, "helper-path.mjs"),
+		),
+		fs.copyFile(
+			path.join(rootDir, "roam", "identity.mjs"),
+			path.join(fixtureHelperPathDir, "identity.mjs"),
 		),
 	]);
 	let fixtureEntry = path.join(fixtureScriptsDir, "setup-helper.mjs");

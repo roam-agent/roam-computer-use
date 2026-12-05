@@ -1,0 +1,15 @@
+export declare const ROAM_APP_NAME: string;
+export declare const ROAM_APP_BUNDLE_NAME: string;
+export declare const ROAM_PACKAGE_NAME: string;
+export declare const ROAM_BUNDLE_ID: string;
+export declare const ROAM_SIGNING_ORG: string;
+export declare const ROAM_LOCAL_SIGNING_COMMON_NAME: string;
+export declare const ROAM_RELEASE_ASSET: string;
+export declare const ROAM_SOCKET_DIR_NAME: string;
+export declare const ROAM_SOCKET_FILE_NAME: string;
+export declare const ROAM_LOG_PREFIX: string;
+export declare const ROAM_REPO_SLUG: string;
+export declare const ROAM_REPO_URL: string;
+export declare const UPSTREAM_PACKAGE_NAME: string;
+export declare const UPSTREAM_REPO_SLUG: string;
+export declare const UPSTREAM_REPO_URL: string;

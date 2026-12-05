@@ -3,6 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { ROAM_APP_NAME, ROAM_LOCAL_SIGNING_COMMON_NAME, ROAM_SOCKET_DIR_NAME, ROAM_SOCKET_FILE_NAME } from "../roam/identity.mjs";
 import { noteAfterAct, noteFromLook } from "../src/note.ts";
 import { countOutlineNodes, foldToBudget, graftScopedOutline, nodeByRef, parseLookResponse, renderInteractiveControls } from "../src/outline.ts";
 import { shouldPreferForegroundModalWindow } from "../src/root-selection.ts";
@@ -17,7 +18,7 @@ const ts = fs.readFileSync(path.join(root, "src/bridge.ts"), "utf8");
 const noteTs = fs.readFileSync(path.join(root, "src/note.ts"), "utf8");
 const configTs = fs.readFileSync(path.join(root, "src/config.ts"), "utf8");
 const setupHelper = fs.readFileSync(path.join(root, "scripts/setup-helper.mjs"), "utf8");
-const macosHelperPath = fs.readFileSync(path.join(root, "src/platform/macos/helper-path.mjs"), "utf8");
+const macosHelperPath = fs.readFileSync(path.join(root, "roam/helper-path.mjs"), "utf8");
 const srcFiles = fs.readdirSync(path.join(root, "src"), { recursive: true })
 	.filter((file) => typeof file === "string" && file.endsWith(".ts"))
 	.map((file) => [file, fs.readFileSync(path.join(root, "src", file), "utf8")]);
@@ -223,7 +224,8 @@ check("INV-15 semantic action postconditions", () => {
 check("INV-16 clean headless contract and non-destructive helper install", () => {
 	assert(!/stealth_mode|stealthMode|PI_COMPUTER_USE_STEALTH|PI_COMPUTER_USE_STRICT_AX/.test(configTs), "obsolete stealth configuration aliases remain");
 	assert(!/tccutil[\s\S]{0,80}reset|resetTcc/i.test(setupHelper), "helper installation can reset macOS privacy grants");
-	assert(setupHelper.includes("pi-computer-use Local Signing (com.injaneity.pi-computer-use)"), "stable bundle-specific local signing identity is missing");
+	assert(setupHelper.includes("ROAM_LOCAL_SIGNING_COMMON_NAME"), "helper installer does not use the shared local signing identity");
+	assert(ROAM_LOCAL_SIGNING_COMMON_NAME.length <= 64, "local signing identity exceeds the X.509 commonName limit and would fall back to ad-hoc signing");
 	assert(macosHelperPath.includes("PI_COMPUTER_USE_HELPER_APP_PATH"), "helper installer lacks an isolated test destination");
 	assert(setupHelper.includes("resolveMacosHelperAppPath"), "helper installer bypasses shared macOS path resolution");
 	assert(swift.includes("Action requires synthesized pointer input, which strict headless mode prohibits"), "macOS strict headless can fall back to synthesized pointer input");
@@ -302,7 +304,7 @@ check("INV-8 swift typecheck", () => {
 	const triple = process.arch === "x64" ? "x86_64-apple-macosx14.0" : "arm64-apple-macosx14.0";
 	execFileSync("xcrun", [
 		"swiftc", "-target", triple, "-parse-as-library",
-		"-module-cache-path", path.join(os.tmpdir(), `pi-computer-use-swift-typecheck-${process.arch}`),
+		"-module-cache-path", path.join(os.tmpdir(), `${ROAM_APP_NAME}-swift-typecheck-${process.arch}`),
 		"-framework", "ApplicationServices",
 		"-framework", "AppKit",
 		"-framework", "ScreenCaptureKit",
@@ -318,11 +320,11 @@ check("INV-8 swift typecheck", () => {
 
 check("INV-17 macOS agent cursor lifecycle", () => {
 	const triple = process.arch === "x64" ? "x86_64-apple-macosx14.0" : "arm64-apple-macosx14.0";
-	const binary = path.join(os.tmpdir(), `pi-computer-use-cursor-tests-${process.pid}`);
+	const binary = path.join(os.tmpdir(), `${ROAM_APP_NAME}-cursor-tests-${process.pid}`);
 	try {
 		execFileSync("xcrun", [
 			"swiftc", "-target", triple, "-parse-as-library",
-			"-module-cache-path", path.join(os.tmpdir(), `pi-computer-use-cursor-test-cache-${process.arch}`),
+			"-module-cache-path", path.join(os.tmpdir(), `${ROAM_APP_NAME}-cursor-test-cache-${process.arch}`),
 			"-framework", "AppKit",
 			"-framework", "SwiftUI",
 			"native/macos/agent_cursor.swift",
@@ -437,7 +439,7 @@ async function liveChecks() {
 		return;
 	}
 	try {
-		const socketPath = process.env.PI_CU_SOCKET_PATH ?? path.join(os.homedir(), "Library/Caches/pi-computer-use/bridge.sock");
+		const socketPath = process.env.PI_CU_SOCKET_PATH ?? path.join(os.homedir(), "Library/Caches", ROAM_SOCKET_DIR_NAME, ROAM_SOCKET_FILE_NAME);
 		const diagnostics = await call(socketPath, { id: "inv-diagnostics", cmd: "diagnostics" });
 		check("LIVE diagnostics current protocol", () => assert(diagnostics.protocolVersion === 7, `protocolVersion=${diagnostics.protocolVersion}`));
 		const broadDiscoveryStarted = Date.now();

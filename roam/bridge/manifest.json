@@ -1,0 +1,19 @@
+{
+	"generatedBy": "scripts/refresh-roam-bridge.mjs",
+	"source": "native/macos/bridge.swift",
+	"protocolVersion": 7,
+	"artifacts": [
+		{
+			"path": "macos/arm64/bridge",
+			"arch": "arm64",
+			"bytes": 622912,
+			"sha256": "377a590ebc159bb3f5a5da247d8c44e6aa581944090490c10325921b40420983"
+		},
+		{
+			"path": "macos/x64/bridge",
+			"arch": "x64",
+			"bytes": 653664,
+			"sha256": "b36ed39fff1154a89be0e5c7cb6e5fda7782e09b11f2f68e74205eeda1bab6de"
+		}
+	]
+}

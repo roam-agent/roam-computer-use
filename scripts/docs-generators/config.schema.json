@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/injaneity/pi-computer-use/scripts/docs-generators/config.schema.json",
+  "$id": "https://github.com/roam-agent/roam-computer-use/scripts/docs-generators/config.schema.json",
   "type": "object",
   "required": ["generators"],
   "properties": {

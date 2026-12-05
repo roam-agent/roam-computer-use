@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { ROAM_APP_NAME } from "../roam/identity.mjs";
 
-const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-computer-use-linux-platform-"));
+const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), `${ROAM_APP_NAME}-linux-platform-`));
 const fakeHelper = path.join(tempDir, "linux-bridge");
 await fs.writeFile(fakeHelper, `#!/usr/bin/env node
 const readline = require("node:readline");

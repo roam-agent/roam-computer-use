@@ -1,5 +1,5 @@
 {
-	"name": "@injaneity/pi-computer-use",
+	"name": "@roam-agent/roam-computer-use",
 	"version": "0.5.1",
 	"description": "Pi extension that lets AI agents observe and control macOS, Windows, and Linux apps.",
 	"type": "module",
@@ -16,17 +16,18 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/injaneity/pi-computer-use.git"
+		"url": "git+https://github.com/roam-agent/roam-computer-use.git"
 	},
 	"bugs": {
-		"url": "https://github.com/injaneity/pi-computer-use/issues"
+		"url": "https://github.com/roam-agent/roam-computer-use/issues"
 	},
-	"homepage": "https://github.com/injaneity/pi-computer-use#readme",
+	"homepage": "https://github.com/roam-agent/roam-computer-use#readme",
 	"engines": {
 		"node": ">=20.6.0"
 	},
 	"files": [
 		"extensions",
+		"roam",
 		"src",
 		"scripts/build-native.mjs",
 		"scripts/setup-helper.mjs",
@@ -62,6 +63,10 @@
 		"test:schema": "node scripts/check-tool-schemas.mjs",
 		"test:find-params": "tsx scripts/check-find-params.mjs",
 		"test:invariants": "node scripts/check-invariants.mjs",
+		"test:identity": "node scripts/check-identity.mjs",
+		"test:bridge-set": "node scripts/check-bridge-set.mjs",
+		"bridge:refresh": "node scripts/refresh-roam-bridge.mjs",
+		"test:fork-scope": "node scripts/check-fork-scope-selftest.mjs",
 		"test:lifecycle": "tsx scripts/check-session-lifecycle.mjs",
 		"test:runtime": "tsx scripts/check-runtime-concurrency.mjs",
 		"test:output": "tsx scripts/check-bounded-output.mjs",
@@ -74,13 +79,14 @@
 		"test:macos-target": "tsx scripts/check-macos-observe-target.mjs",
 		"test:macos-native": "node scripts/check-macos-native-pure.mjs",
 		"test:act-outcomes": "tsx scripts/check-act-outcomes.mjs",
-		"test": "npm run typecheck && npm run docs:check && npm run test:schema && npm run test:find-params && npm run test:output && npm run test:lifecycle && npm run test:runtime && npm run test:invariants && npm run test:platform && npm run test:linux && npm run test:linux-scripts && npm run test:signing && npm run test:macos-path && npm run test:macos-target && npm run test:macos-native && npm run test:act-outcomes",
+		"test": "npm run typecheck && npm run docs:check && npm run test:schema && npm run test:find-params && npm run test:output && npm run test:lifecycle && npm run test:runtime && npm run test:invariants && npm run test:identity && npm run test:bridge-set && npm run test:fork-scope && npm run test:platform && npm run test:linux && npm run test:linux-scripts && npm run test:signing && npm run test:macos-path && npm run test:macos-target && npm run test:macos-native && npm run test:act-outcomes",
 		"build:native": "node scripts/build-native.mjs",
 		"build:windows": "node scripts/build-native.mjs --platform windows",
 		"build:linux": "node scripts/build-native.mjs --platform linux",
 		"test:linux": "tsx scripts/check-platform-linux.mjs",
 		"test:linux-scripts": "node scripts/check-linux-build-scripts.mjs",
-		"test:linux-live": "PI_CU_LIVE=1 tsx scripts/check-linux-live.mjs"
+		"test:linux-live": "PI_CU_LIVE=1 tsx scripts/check-linux-live.mjs",
+		"prepare": "husky"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
@@ -90,6 +96,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "^26.1.1",
+		"husky": "9.1.7",
 		"tsx": "^4.23.1",
 		"typescript": "^7.0.2"
 	}

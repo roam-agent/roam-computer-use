@@ -1,6 +1,6 @@
 {
 	"name": "@roam-agent/roam-computer-use",
-	"version": "0.5.1",
+	"version": "0.5.2",
 	"description": "Pi extension that lets AI agents observe and control macOS, Windows, and Linux apps.",
 	"type": "module",
 	"keywords": [
@@ -31,6 +31,7 @@
 		"src",
 		"scripts/build-native.mjs",
 		"scripts/setup-helper.mjs",
+		"scripts/lib",
 		"native/macos/activity_glow.swift",
 		"native/macos/bridge.swift",
 		"native/windows/bridge-rs/Cargo.lock",

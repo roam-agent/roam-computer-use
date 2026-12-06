@@ -20,6 +20,11 @@ const required = [
 	...manifest.artifacts.map((artifact) => `package/roam/bridge/${ROAM_BRIDGE_PLATFORM}/${artifact.arch}/bridge`),
 ];
 
+// A postinstall or runtime script that imports a sibling module the tarball does
+// not carry fails only after publish, at install time on a user's machine.
+const packagedModuleRoots = ["package/scripts/", "package/roam/"];
+const importPattern = /(?:^|\s)(?:import|export)\s(?:[^'"]*?from\s*)?["'](\.[^"']*)["']/g;
+
 // Packaged only when the checkout carries them: other platforms and the signed
 // universal app are assembled by the release workflow, not committed.
 const optional = [
@@ -41,6 +46,7 @@ try {
 	const { stdout } = await execFileAsync("tar", ["-tzf", tarball], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
 	const files = new Set(stdout.split("\n").filter(Boolean));
 	for (const file of [...required, ...optional]) assert.ok(files.has(file), `npm package is missing ${file}`);
+	await assertModuleClosure(tarball, files);
 
 	const packed = JSON.parse(await execFileAsync("tar", ["-xzOf", tarball, "package/package.json"], { encoding: "utf8" }).then((r) => r.stdout));
 	const repo = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
@@ -51,6 +57,27 @@ try {
 	if (!suppliedTarball) await rm(tarball, { force: true });
 }
 console.log("package assets passed");
+
+// Every relative import inside a packaged module must resolve to another packaged
+// module; the tarball's `files` allowlist is the only thing keeping siblings out.
+async function assertModuleClosure(tarball, files) {
+	const modules = [...files]
+		.filter((file) => file.endsWith(".mjs") && packagedModuleRoots.some((root) => file.startsWith(root)))
+		.sort();
+	assert.ok(modules.length > 0, "npm package carries no scripts/ or roam/ modules");
+
+	for (const module of modules) {
+		const { stdout } = await execFileAsync("tar", ["-xzOf", tarball, module], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+		for (const specifier of stdout.matchAll(importPattern).map((match) => match[1])) {
+			const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(module), specifier));
+			const candidates = [resolved, `${resolved}.mjs`, `${resolved}.js`, path.posix.join(resolved, "index.mjs")];
+			assert.ok(
+				candidates.some((candidate) => files.has(candidate)),
+				`${module} imports ${specifier}, which the npm package is missing`,
+			);
+		}
+	}
+}
 
 async function createTarball() {
 	const { stdout } = await execFileAsync("npm", ["pack", "--ignore-scripts", "--silent"], { encoding: "utf8", maxBuffer: 1024 * 1024 });

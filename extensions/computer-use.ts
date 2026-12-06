@@ -1,5 +1,9 @@
-// Register tools and commands through the roam-sdk seam so an installed copy of
-// this package loads under Roam's resolver without a direct peer import.
+// Public extension surface. Registers the computer-use tools and the
+// `/computer-use` configuration command through `src/extension/index.ts`, the
+// roam-sdk seam, so an installed copy loads under Roam's resolver instead of a
+// direct `@earendil-works/pi-coding-agent` peer import. `npm run test:registration`
+// loads this file the way the host does and fails when either registration or
+// the seam import regresses.
 import { defineTool, type ExtensionAPI } from "../src/extension/index.ts";
 import { Type } from "typebox";
 import {

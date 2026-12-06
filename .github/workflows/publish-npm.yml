@@ -2,6 +2,8 @@ name: Release
 
 # Release order matters:
 # 1. Bump package.json on the source branch and push that commit plus the tag.
+#    The target version is the requested bump, rolled forward one patch at a time
+#    while the registry still serves it, so a taken version never blocks a release.
 # 2. Build and validate every helper from the bumped commit.
 # 3. Build and inspect the exact npm tarball without publishing it.
 # 4. Publish that tarball to npm.
@@ -154,10 +156,49 @@ jobs:
             echo "::error::npm version $BUMP left the version at $CURRENT."
             exit 1
           fi
-          if npm view "${PACKAGE_NAME}@${NEXT}" version >/dev/null 2>&1; then
-            echo "::error::${PACKAGE_NAME}@${NEXT} is already published; bump again or release the published tag."
-            exit 1
-          fi
+
+          # The registry is the source of truth for whether a version is taken: a
+          # published version can never be reused, so roll the patch field forward
+          # one at a time until it is free (0.5.4 taken -> 0.5.5).
+          registry_state() {
+            # 0 = published, 1 = free, 2 = could not tell.
+            local error_file="${RUNNER_TEMP:-/tmp}/npm-view-error.log"
+            if npm view "$1" version --prefer-online >/dev/null 2>"$error_file"; then
+              return 0
+            fi
+            if grep -qE 'E404|404 Not Found' "$error_file"; then
+              return 1
+            fi
+            cat "$error_file" >&2
+            return 2
+          }
+
+          ATTEMPT=0
+          while :; do
+            ATTEMPT=$((ATTEMPT + 1))
+            if [ "$ATTEMPT" -gt 25 ]; then
+              echo "::error::${PACKAGE_NAME}@${NEXT} stayed taken through 25 patch bumps."
+              exit 1
+            fi
+            STATE=0
+            registry_state "${PACKAGE_NAME}@${NEXT}" || STATE=$?
+            case "$STATE" in
+              0) ;;
+              1) break ;;
+              *)
+                echo "::error::could not confirm whether ${PACKAGE_NAME}@${NEXT} is published; refusing to bump blind."
+                exit 1
+                ;;
+            esac
+            echo "${PACKAGE_NAME}@${NEXT} is already published; bumping the patch field."
+            npm version patch --no-git-tag-version --no-audit --no-fund >/dev/null
+            ROLLED="$(node -p 'require("./package.json").version')"
+            if [ "$ROLLED" = "$NEXT" ]; then
+              echo "::error::npm version patch left the version at $NEXT."
+              exit 1
+            fi
+            NEXT="$ROLLED"
+          done
 
           TAG="v${NEXT}"
           git config user.name "github-actions[bot]"

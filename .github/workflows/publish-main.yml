@@ -124,9 +124,13 @@ jobs:
       - name: Confirm the registry serves this version
         if: steps.version.outputs.publish == 'true'
         run: |
-          for _ in 1 2 3 4 5; do
-            if npm view "${{ steps.version.outputs.package }}@${{ steps.version.outputs.version }}" version; then exit 0; fi
-            sleep 6
+          # The publish already succeeded; a fresh version becomes readable only
+          # after its packument propagates, so a slow index is a warning.
+          # --prefer-online defeats npm's cached 404 from the version check above.
+          for wait in 5 10 15 20 30 30 30 45; do
+            if npm view "${{ steps.version.outputs.package }}@${{ steps.version.outputs.version }}" version --prefer-online; then
+              exit 0
+            fi
+            sleep "$wait"
           done
-          echo "::error::${{ steps.version.outputs.package }}@${{ steps.version.outputs.version }} did not appear on the registry"
-          exit 1
+          echo "::warning::${{ steps.version.outputs.package }}@${{ steps.version.outputs.version }} is published but reads still return not-found; registry propagation lags."

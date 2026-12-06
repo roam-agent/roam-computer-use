@@ -31,14 +31,22 @@ name: Release
 # publisher; the queued push-to-main run finds this version already published and
 # skips.
 #
-# Required repository secrets:
-# - NPM_TOKEN: granular npm access token with read/write on the @roam-agent scope.
+# No npm token is required: `publish-release` authenticates with npm Trusted
+# Publishing (OIDC, `id-token: write`), so npmjs.com needs a trusted publisher entry
+# for this workflow rather than a GitHub secret — GitHub Actions, organization
+# `roam-agent`, repository `roam-computer-use`, workflow filename `publish-npm.yml`,
+# environment `npm-publish`, with `npm publish` allowed. A package holds up to 10
+# trusted publishers, so `publish-main.yml` registers its own entry alongside it.
+#
+# Required repository secrets/configuration:
 # - NTFY_TOPIC: ntfy topic to notify on success or failure (optional `NTFY_SERVER`
 #   repository variable overrides the https://ntfy.sh default).
 # - APP_CERT_BASE64/CERT_PASSWORD/SIGN_IDENTITY (and TEAM_ID/APPLE_ID/
 #   APP_SPECIFIC_PASSWORD with the NOTARIZE variable) for the signed helper.
 # - RELEASE_PUSH_TOKEN (optional): PAT used only to push the version bump, for a
 #   protected default branch that rejects GITHUB_TOKEN pushes.
+# There is no npm token fallback: the publish step passes no credential, so OIDC is
+# the only authentication path.
 
 on:
   workflow_dispatch:
@@ -532,9 +540,13 @@ jobs:
     needs:
       - bump-version
       - validate-release
+    # Must match the environment named in the package's npmjs trusted publisher
+    # configuration; the OIDC claim npm verifies includes it.
+    environment: npm-publish
     permissions:
       actions: read
       contents: read
+      # npm Trusted Publishing (OIDC), so no npm token is stored in GitHub.
       id-token: write
     env:
       VERSION: ${{ needs.bump-version.outputs.version }}
@@ -550,8 +562,12 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
           cache: npm
+
+      # Trusted publishing needs npm >= 11.5.1; pin it rather than trust the
+      # bundler's npm version.
+      - name: Upgrade npm
+        run: npm install --global npm@11
 
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -605,8 +621,6 @@ jobs:
           echo "PACKAGE_TARBALL=$PACKAGE_TARBALL" >> "$GITHUB_ENV"
 
       - name: Publish npm package
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           MANIFEST_NAME="$(node -p 'require("./package.json").name')"
@@ -619,21 +633,17 @@ jobs:
             echo "::error::package.json version $MANIFEST_VERSION does not match the release version $VERSION."
             exit 1
           fi
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::error::NPM_TOKEN is not set. Add a granular npm access token with read/write on the @roam-agent scope as the repository secret NPM_TOKEN."
-            exit 1
-          fi
           # Another run may have published this version while this one was queued.
           if npm view "${PACKAGE_NAME}@${VERSION}" version --prefer-online >/dev/null 2>&1; then
             echo "::notice::${PACKAGE_NAME}@${VERSION} is already on the registry; publishing nothing."
             exit 0
           fi
-          echo "publishing $PACKAGE_NAME@$VERSION from $PACKAGE_TARBALL"
+          echo "publishing $PACKAGE_NAME@$VERSION from $PACKAGE_TARBALL through npm Trusted Publishing (OIDC) as ${GITHUB_WORKFLOW_REF}"
+          # OIDC publishes are attested automatically; pass the flag anyway so the
+          # provenance requirement stays explicit.
           npm publish "$PACKAGE_TARBALL" --access public --provenance
 
       - name: Confirm the registry serves this version
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           # The publish already succeeded; a fresh version becomes readable only
           # after its packument propagates, so a slow index is a warning.

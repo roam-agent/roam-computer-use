@@ -19,11 +19,17 @@
 # shipped. The fork's helper binaries in roam/bridge/ are committed and checked by
 # `npm run test:bridge-set`, so no native toolchain is needed.
 #
-# Requires repository secret NPM_TOKEN: a granular access token with read/write on
-# the @roam-agent scope. Provenance attestation needs `id-token: write` and a public
-# repository; drop `--provenance` if the repository is private. Once the package
-# exists on npm, trusted publishing can replace the token. RELEASE_PUSH_TOKEN is an
-# optional PAT for a protected default branch that rejects GITHUB_TOKEN pushes.
+# No npm token is required: the publish authenticates with npm Trusted Publishing
+# (OIDC, `id-token: write`), so it needs one package setting on npmjs.com rather than
+# a secret — GitHub Actions, organization `roam-agent`, repository
+# `roam-computer-use`, workflow filename `publish-main.yml`, environment
+# `npm-publish`, with `npm publish` allowed. A package can hold up to 10 trusted
+# publishers, so `publish-npm.yml` registers its own entry next to it. Provenance
+# attestation needs a public repository and is generated automatically for OIDC
+# publishes. No credential is passed to the publish step, so OIDC is the only
+# authentication path.
+# RELEASE_PUSH_TOKEN is an optional PAT for a protected default branch that rejects
+# GITHUB_TOKEN pushes.
 
 name: Publish to npm
 
@@ -209,36 +215,35 @@ jobs:
     name: Publish to npm
     needs: [prepare, verify]
     runs-on: ubuntu-latest
+    # Must match the environment named in the package's npmjs trusted publisher
+    # configuration; the OIDC claim npm verifies includes it.
+    environment: npm-publish
     permissions:
       contents: read
+      # npm Trusted Publishing (OIDC). No npm token is stored in GitHub, so the
+      # publish works with zero repository secrets.
       id-token: write
     steps:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm >= 11.5.1 (node 22 ships npm 10).
+      - name: Upgrade npm
+        run: npm install --global npm@11
 
       - uses: actions/download-artifact@v8
         with:
           name: npm-tarball
 
-      - name: Require publish credentials
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::error::NPM_TOKEN is not set. Add a granular npm access token with read/write on the @roam-agent scope as the repository secret NPM_TOKEN (Settings -> Secrets and variables -> Actions -> New repository secret)."
-            exit 1
-          fi
-
       - name: Publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           PACKAGE: ${{ needs.prepare.outputs.name }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           shopt -s nullglob
+          echo "publishing ${PACKAGE}@${VERSION} through npm Trusted Publishing (OIDC) as ${GITHUB_WORKFLOW_REF}"
           # Another run may have published this version while this one was queued.
           if npm view "${PACKAGE}@${VERSION}" version --prefer-online >/dev/null 2>&1; then
             echo "::notice::${PACKAGE}@${VERSION} is already on the registry; publishing nothing."
@@ -249,6 +254,8 @@ jobs:
             echo "::error::expected exactly one tarball, found ${#tarballs[@]}"
             exit 1
           fi
+          # OIDC publishes get provenance automatically; --provenance keeps the
+          # token fallback path attested too.
           npm publish "${tarballs[0]}" --access public --provenance
 
       - name: Confirm the registry serves this version

@@ -1,4 +1,6 @@
-import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+// Register tools and commands through the roam-sdk seam so an installed copy of
+// this package loads under Roam's resolver without a direct peer import.
+import { defineTool, type ExtensionAPI } from "../src/extension/index.ts";
 import { Type } from "typebox";
 import {
 	ensureComputerUseSetup,
@@ -186,12 +188,14 @@ function formatConfigStatus(): string {
 	].join("\n");
 }
 
+export const COMPUTER_USE_COMMAND_NAME = "computer-use";
+
 export default function computerUseExtension(pi: ExtensionAPI): void {
 	let activityGlowActive = false;
 
 	for (const tool of COMPUTER_USE_TOOLS) pi.registerTool(tool);
 
-	pi.registerCommand("computer-use", {
+	pi.registerCommand(COMPUTER_USE_COMMAND_NAME, {
 		description: "Show pi-computer-use configuration",
 		handler: async (_args, ctx) => {
 			loadComputerUseConfig(ctx.cwd);

@@ -49,6 +49,9 @@ const FORK_PATHS = new Set([
 const SEAM_PATHS = new Set([
 	// Owns socket transport and command framing; delegates install/protocol repair to roam/repair.ts.
 	"src/platform/macos/helper.ts",
+	// Owns the public tool/command surface; imports the SDK through src/extension/index.ts so an
+	// installed copy loads under Roam's resolver instead of a direct peer import.
+	"extensions/computer-use.ts",
 ]);
 
 const OVERLAY_IMPORT_PATTERN = /\bfrom\s*["'][^"']*\broam\//;

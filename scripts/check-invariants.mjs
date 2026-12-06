@@ -300,6 +300,16 @@ check("INV-20 bounded broad root discovery", () => {
 	assert(swift.includes("recentCompletedRequestIds"), "helper diagnostics cannot establish abandoned-request completion");
 });
 
+check("INV-21 extension registers through the roam-sdk seam", () => {
+	const seam = fs.readFileSync(path.join(root, "src/extension/index.ts"), "utf8");
+	assert(/export\s+\*\s+from\s+"@roam-agent\/roam-sdk"/.test(seam), "src/extension/index.ts no longer re-exports @roam-agent/roam-sdk");
+	assert(/from\s*"\.\.\/src\/extension\/index\.ts"/.test(extensionTs), "extension entry does not import the SDK through the roam-sdk seam");
+	assert(!/from\s*"@earendil-works\/pi-coding-agent"/.test(extensionTs), "extension entry imports @earendil-works/pi-coding-agent directly");
+	assert(!/from\s*"@roam-agent\/roam-sdk"/.test(extensionTs), "extension entry imports @roam-agent/roam-sdk directly instead of the seam");
+	assert(/pi\.registerCommand\(COMPUTER_USE_COMMAND_NAME/.test(extensionTs) && extensionTs.includes('export const COMPUTER_USE_COMMAND_NAME = "computer-use"'), "extension does not register the /computer-use command");
+	assert(extensionTs.includes("for (const tool of COMPUTER_USE_TOOLS) pi.registerTool(tool)"), "extension does not register its tools");
+});
+
 check("INV-8 swift typecheck", () => {
 	const triple = process.arch === "x64" ? "x86_64-apple-macosx14.0" : "arm64-apple-macosx14.0";
 	execFileSync("xcrun", [

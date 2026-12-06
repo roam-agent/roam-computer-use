@@ -38,8 +38,9 @@ expect("rebuilt helper binaries are allowed", root, ["prebuilt/macos/arm64/bridg
 expect("generated reference docs are allowed", root, ["docs/content/docs/reference/codebase.mdx"], 0);
 expect("root wiring files are allowed", root, ["package.json", "tsconfig.json"], 0);
 expect("declared seam is allowed", root, ["src/platform/macos/helper.ts"], 0);
+expect("declared extension seam is allowed", root, ["extensions/computer-use.ts"], 0);
 expect("upstream src is blocked", root, ["src/bridge.ts"], 1, "src/bridge.ts");
-expect("upstream extension entry is blocked", root, ["extensions/computer-use.ts"], 1, "extensions/computer-use.ts");
+expect("other upstream extension files are blocked", root, ["extensions/other.ts"], 1, "extensions/other.ts");
 expect("native helper source is blocked", root, ["native/macos/bridge.swift"], 1, "native/macos/bridge.swift");
 expect("hand-written docs are blocked", root, ["docs/content/docs/tools.mdx"], 1, "docs/content/docs/tools.mdx");
 expect("one off-scope path fails the whole commit", root, ["roam/repair.ts", "src/state.ts"], 1, "src/state.ts");

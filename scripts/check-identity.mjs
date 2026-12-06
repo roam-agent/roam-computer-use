@@ -32,7 +32,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const IDENTITY_MODULE = "roam/identity.mjs";
 
 const CODE_EXTENSIONS = new Set([".ts", ".mts", ".mjs", ".js", ".cjs", ".sh"]);
-const SKIP_DIRS = new Set([".git", "node_modules", "docs", "prebuilt", "dist", "package", "coverage"]);
+// `.claude` holds gitignored local tooling, not shipped code.
+const SKIP_DIRS = new Set([".git", ".claude", "node_modules", "docs", "prebuilt", "dist", "package", "coverage"]);
 
 /** Data files that mirror identity values but cannot import them. */
 const DATA_ALLOWLIST = new Set([

@@ -310,6 +310,37 @@ check("INV-21 extension registers through the roam-sdk seam", () => {
 	assert(extensionTs.includes("for (const tool of COMPUTER_USE_TOOLS) pi.registerTool(tool)"), "extension does not register its tools");
 });
 
+// pi installs extension packages with `--legacy-peer-deps`, so peer dependencies are never
+// installed and only the host-provided SDK packages resolve as if they were. Anything else a
+// runtime module imports has to be a real dependency of this package, or the installed copy
+// throws at load and silently loses its command and every tool.
+check("INV-22 installed copy resolves its runtime imports", () => {
+	const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+	const declared = new Set(Object.keys(pkg.dependencies ?? {}));
+	const hostProvided = new Set(["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "typebox"]);
+	assert(declared.has("@roam-agent/roam-sdk"), "@roam-agent/roam-sdk must be a dependency, not a peer dependency");
+	const files = ["extensions", "src", "roam"]
+		.flatMap((dir) =>
+			fs.readdirSync(path.join(root, dir), { recursive: true }).map((file) => path.join(dir, String(file))),
+		)
+		.filter((file) => /\.(ts|mts)$/.test(file));
+	const missing = new Map();
+	for (const file of files) {
+		const source = fs.readFileSync(path.join(root, file), "utf8");
+		for (const match of source.matchAll(/(?:from|import)\s*\(?\s*["']([^".#][^"']*)["']/g)) {
+			const specifier = match[1];
+			if (specifier.startsWith("node:")) continue;
+			const name = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
+			if (declared.has(name) || hostProvided.has(name)) continue;
+			missing.set(name, [...(missing.get(name) ?? []), file]);
+		}
+	}
+	assert(
+		missing.size === 0,
+		`runtime imports without an installed copy: ${[...missing].map(([name, where]) => `${name} (${where.join(", ")})`).join("; ")}`,
+	);
+});
+
 check("INV-8 swift typecheck", () => {
 	const triple = process.arch === "x64" ? "x86_64-apple-macosx14.0" : "arm64-apple-macosx14.0";
 	execFileSync("xcrun", [

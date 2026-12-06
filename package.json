@@ -1,6 +1,6 @@
 {
 	"name": "@roam-agent/roam-computer-use",
-	"version": "0.5.2",
+	"version": "0.5.3",
 	"description": "Pi extension that lets AI agents observe and control macOS, Windows, and Linux apps.",
 	"type": "module",
 	"keywords": [
@@ -90,10 +90,12 @@
 		"test:linux-live": "PI_CU_LIVE=1 tsx scripts/check-linux-live.mjs",
 		"prepare": "husky"
 	},
+	"dependencies": {
+		"@roam-agent/roam-sdk": "^0.2.68"
+	},
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
 		"@earendil-works/pi-coding-agent": "*",
-		"@roam-agent/roam-sdk": "^0.2.68",
 		"typebox": "*"
 	},
 	"devDependencies": {

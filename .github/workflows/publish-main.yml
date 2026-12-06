@@ -239,8 +239,13 @@ jobs:
       - name: Check trusted publishing
         env:
           PACKAGE: ${{ needs.prepare.outputs.name }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -uo pipefail
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            echo "NPM_TOKEN is set; publishing with the token and skipping the OIDC preflight."
+            exit 0
+          fi
           if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
             echo "::error::this job has no OIDC grant; add 'permissions: id-token: write' to the publish job."
             exit 1
@@ -251,7 +256,9 @@ jobs:
             exit 1
           fi
           encoded="${PACKAGE//\//%2f}"
-          status="$(curl -sS -o "${RUNNER_TEMP}/exchange.json" -w '%{http_code}' -X POST             -H "Authorization: Bearer ${id_token}" -H "Accept: application/json"             "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${encoded}")" || status="000"
+          status="$(curl -sS -o "${RUNNER_TEMP}/exchange.json" -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${id_token}" -H "Accept: application/json" \
+            "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${encoded}")" || status="000"
           case "$status" in
             2*|3*) echo "npm accepted the OIDC exchange for ${PACKAGE}"; exit 0 ;;
           esac
@@ -265,10 +272,17 @@ jobs:
         env:
           PACKAGE: ${{ needs.prepare.outputs.name }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          echo "publishing ${PACKAGE}@${VERSION} through npm Trusted Publishing (OIDC) as ${GITHUB_WORKFLOW_REF}"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            export NODE_AUTH_TOKEN="$NPM_TOKEN"
+            printf '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n' > "$HOME/.npmrc"
+            echo "publishing ${PACKAGE}@${VERSION} with the NPM_TOKEN secret"
+          else
+            echo "publishing ${PACKAGE}@${VERSION} through npm Trusted Publishing (OIDC) as ${GITHUB_WORKFLOW_REF}"
+          fi
           # Another run may have published this version while this one was queued.
           if npm view "${PACKAGE}@${VERSION}" version --prefer-online >/dev/null 2>&1; then
             echo "::notice::${PACKAGE}@${VERSION} is already on the registry; publishing nothing."

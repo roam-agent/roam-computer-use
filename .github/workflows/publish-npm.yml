@@ -45,8 +45,8 @@ name: Release
 #   APP_SPECIFIC_PASSWORD with the NOTARIZE variable) for the signed helper.
 # - RELEASE_PUSH_TOKEN (optional): PAT used only to push the version bump, for a
 #   protected default branch that rejects GITHUB_TOKEN pushes.
-# There is no npm token fallback: the publish step passes no credential, so OIDC is
-# the only authentication path.
+# A repository secret NPM_TOKEN overrides OIDC: the publish step then writes a
+# ${NODE_AUTH_TOKEN} line into ~/.npmrc and skips the OIDC path.
 
 on:
   workflow_dispatch:
@@ -621,6 +621,8 @@ jobs:
           echo "PACKAGE_TARBALL=$PACKAGE_TARBALL" >> "$GITHUB_ENV"
 
       - name: Publish npm package
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           MANIFEST_NAME="$(node -p 'require("./package.json").name')"
@@ -638,7 +640,13 @@ jobs:
             echo "::notice::${PACKAGE_NAME}@${VERSION} is already on the registry; publishing nothing."
             exit 0
           fi
-          echo "publishing $PACKAGE_NAME@$VERSION from $PACKAGE_TARBALL through npm Trusted Publishing (OIDC) as ${GITHUB_WORKFLOW_REF}"
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            export NODE_AUTH_TOKEN="$NPM_TOKEN"
+            printf '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n' > "$HOME/.npmrc"
+            echo "publishing $PACKAGE_NAME@$VERSION with the NPM_TOKEN secret"
+          else
+            echo "publishing $PACKAGE_NAME@$VERSION from $PACKAGE_TARBALL through npm Trusted Publishing (OIDC) as ${GITHUB_WORKFLOW_REF}"
+          fi
           # OIDC publishes are attested automatically; pass the flag anyway so the
           # provenance requirement stays explicit.
           npm publish "$PACKAGE_TARBALL" --access public --provenance

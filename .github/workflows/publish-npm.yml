@@ -1,45 +1,187 @@
 name: Release
 
 # Release order matters:
-# 1. Build and validate every helper from the selected source commit.
-# 2. Build and inspect the exact npm tarball without publishing it.
-# 3. Publish that tarball to npm.
-# 4. Create the GitHub tag and release with the same validated helper artifacts.
+# 1. Bump package.json on the source branch and push that commit plus the tag.
+# 2. Build and validate every helper from the bumped commit.
+# 3. Build and inspect the exact npm tarball without publishing it.
+# 4. Publish that tarball to npm.
+# 5. Create the GitHub release with the same validated helper artifacts.
+# 6. Post a summary to ntfy.
 #
 # No public package, tag, or release is created before every build and package
-# check succeeds.
+# check succeeds — except the version bump and tag from step 1, which must exist
+# before the builds can check it out. A run that fails after the bump therefore
+# leaves the tag in place: re-dispatch with the same `tag` to retry that exact
+# version instead of bumping again.
+#
+# This workflow publishes the fork's package, `@roam-agent/roam-computer-use`.
+# Artifact names, the bundle id, and the release asset name are never spelled out
+# here: every job resolves them from `roam/identity.mjs`, the single source of
+# truth for the shipped identity, and validate-release refuses to run when
+# `package.json` disagrees with it.
+#
+# The bump commit would otherwise wake `.github/workflows/publish-main.yml`, which
+# publishes on every push to main. Both workflows share one concurrency group, so
+# the push-to-main run queues behind this release, finds the version already on the
+# registry, and skips.
+#
+# Required repository secrets:
+# - NPM_TOKEN: granular npm access token with read/write on the @roam-agent scope.
+# - NTFY_TOPIC: ntfy topic to notify on success or failure (optional `NTFY_SERVER`
+#   repository variable overrides the https://ntfy.sh default).
+# - APPLICATIONS_CERT_BASE64/CERT_PASSWORD/SIGN_IDENTITY (and TEAM_ID/APPLE_ID/
+#   APP_SPECIFIC_PASSWORD with the NOTARIZE variable) for the signed helper.
+# - RELEASE_PUSH_TOKEN (optional): PAT used only to push the version bump, for a
+#   protected default branch that rejects GITHUB_TOKEN pushes.
 
 on:
   workflow_dispatch:
     inputs:
+      bump:
+        description: "Semver bump applied to package.json before the release"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
       tag:
-        description: "Tag to release, e.g. v0.4.0"
-        required: true
+        description: "Release an existing tag instead of bumping; required for assets_only"
+        required: false
       source_ref:
-        description: "Source ref to build/publish; defaults to tag"
+        description: "Branch to bump and release from; defaults to the default branch"
         required: false
       assets_only:
-        description: "Only rebuild and replace GitHub Release helper assets; do not publish npm or edit release state"
+        description: "Only rebuild and replace GitHub Release helper assets; do not publish npm, bump, or edit release state"
         required: false
         type: boolean
         default: false
 
 permissions: {}
 
+# Shared with publish-main.yml: a bump commit pushed here must never race the
+# push-to-main publisher for the same version.
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: npm-release
   cancel-in-progress: false
 
 env:
   KEYCHAIN_PASSWORD: ci-keychain-password
-  RELEASE_TAG: ${{ inputs.tag }}
-  SOURCE_REF: ${{ inputs.source_ref || github.sha }}
 
 jobs:
+  bump-version:
+    name: Bump version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
+      version: ${{ steps.version.outputs.version }}
+      bumped: ${{ steps.version.outputs.bumped }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref || github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PUSH_TOKEN || github.token }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Compute next version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          ASSETS_ONLY: ${{ inputs.assets_only }}
+          INPUT_TAG: ${{ inputs.tag }}
+          BRANCH: ${{ inputs.source_ref || github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          write() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+
+          if [ "$ASSETS_ONLY" = "true" ]; then
+            if [ -z "$INPUT_TAG" ]; then
+              echo "::error::assets_only runs need the 'tag' input; they replace assets on an existing release."
+              exit 1
+            fi
+            git fetch --force --tags origin
+            write tag "$INPUT_TAG"
+            write version "${INPUT_TAG#v}"
+            write sha "$(git rev-parse "refs/tags/${INPUT_TAG}^{commit}")"
+            write bumped false
+            exit 0
+          fi
+
+          PACKAGE_NAME="$(node --input-type=module -e 'import { ROAM_PACKAGE_NAME } from "./roam/identity.mjs"; console.log(ROAM_PACKAGE_NAME);')"
+          MANIFEST_NAME="$(node -p 'require("./package.json").name')"
+          if [ "$MANIFEST_NAME" != "$PACKAGE_NAME" ]; then
+            echo "::error::package.json publishes $MANIFEST_NAME but the fork identity is $PACKAGE_NAME."
+            exit 1
+          fi
+
+          if [ -n "$INPUT_TAG" ]; then
+            # An explicit tag is a retry, never a bump: it must already exist so a run
+            # that failed after pushing the bump can be replayed on the same version.
+            git rev-parse -q --verify "refs/tags/${INPUT_TAG}^{commit}" >/dev/null || git fetch --force --tags origin
+            if ! git rev-parse -q --verify "refs/tags/${INPUT_TAG}^{commit}" >/dev/null; then
+              echo "::error::Tag $INPUT_TAG does not exist. Clear the 'tag' input to bump the current version by '$BUMP'."
+              exit 1
+            fi
+            SHA="$(git rev-parse "refs/tags/${INPUT_TAG}^{commit}")"
+            VERSION="${INPUT_TAG#v}"
+            TAGGED_VERSION="$(git show "${SHA}:package.json" | node -e 'let raw = ""; process.stdin.on("data", (chunk) => (raw += chunk)).on("end", () => console.log(JSON.parse(raw).version));')"
+            if [ "$TAGGED_VERSION" != "$VERSION" ]; then
+              echo "::error::Tag $INPUT_TAG ships package.json $TAGGED_VERSION at ${SHA}."
+              exit 1
+            fi
+            write tag "$INPUT_TAG"
+            write version "$VERSION"
+            write sha "$SHA"
+            write bumped false
+            exit 0
+          fi
+
+          if printf '%s' "$BRANCH" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::source_ref $BRANCH is a commit; bumping needs a branch to push to."
+            exit 1
+          fi
+
+          CURRENT="$(node -p 'require("./package.json").version')"
+          npm version "$BUMP" --no-git-tag-version --no-audit --no-fund >/dev/null
+          NEXT="$(node -p 'require("./package.json").version')"
+          if [ "$CURRENT" = "$NEXT" ]; then
+            echo "::error::npm version $BUMP left the version at $CURRENT."
+            exit 1
+          fi
+          if npm view "${PACKAGE_NAME}@${NEXT}" version >/dev/null 2>&1; then
+            echo "::error::${PACKAGE_NAME}@${NEXT} is already published; bump again or release the published tag."
+            exit 1
+          fi
+
+          TAG="v${NEXT}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "chore(release): ${TAG}"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "HEAD:${BRANCH}"
+          git push origin "refs/tags/${TAG}"
+
+          write tag "$TAG"
+          write version "$NEXT"
+          write sha "$(git rev-parse HEAD)"
+          write bumped true
+          echo "bumped $CURRENT -> $NEXT and pushed $TAG to $BRANCH"
+
   build-signed-helper:
     runs-on: macos-14
+    needs: bump-version
     permissions:
       contents: read
+    env:
+      RELEASE_TAG: ${{ needs.bump-version.outputs.tag }}
+      SOURCE_REF: ${{ needs.bump-version.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -55,6 +197,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Resolve fork identity
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { ROAM_APP_BUNDLE_NAME, ROAM_BUNDLE_ID, ROAM_RELEASE_ASSET } from "./roam/identity.mjs"; const values = { APP_BUNDLE: ROAM_APP_BUNDLE_NAME, BUNDLE_ID: ROAM_BUNDLE_ID, RELEASE_ASSET: ROAM_RELEASE_ASSET }; for (const [key, value] of Object.entries(values)) console.log(`${key}=${value}`);' >> "$GITHUB_ENV"
 
       - name: Verify tag matches package version
         env:
@@ -98,7 +245,8 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
-          APP="prebuilt/macos/universal/pi-computer-use.app"
+          APP_NAME="${APP_BUNDLE%.app}"
+          APP="prebuilt/macos/universal/$APP_BUNDLE"
           rm -rf "$APP"
           mkdir -p "$APP/Contents/MacOS"
           cp "prebuilt/macos/universal/bridge" "$APP/Contents/MacOS/bridge"
@@ -107,9 +255,9 @@ jobs:
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
-          <key>CFBundleIdentifier</key><string>com.injaneity.pi-computer-use</string>
-          <key>CFBundleName</key><string>pi-computer-use</string>
-          <key>CFBundleDisplayName</key><string>pi-computer-use</string>
+          <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
+          <key>CFBundleName</key><string>${APP_NAME}</string>
+          <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
           <key>CFBundleExecutable</key><string>bridge</string>
           <key>CFBundlePackageType</key><string>APPL</string>
           <key>CFBundleShortVersionString</key><string>${VERSION}</string>
@@ -124,15 +272,15 @@ jobs:
           SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
         run: |
           set -euo pipefail
-          APP="prebuilt/macos/universal/pi-computer-use.app"
+          APP="prebuilt/macos/universal/$APP_BUNDLE"
           codesign --force --deep --timestamp --options runtime \
             --entitlements scripts/pi-computer-use.entitlements \
-            --identifier com.injaneity.pi-computer-use \
+            --identifier "$BUNDLE_ID" \
             --sign "$SIGN_IDENTITY" "$APP"
           codesign --verify --strict --verbose=2 "$APP"
           DR=$(codesign -dr - "$APP" 2>&1)
           echo "$DR"
-          echo "$DR" | grep -q 'identifier "com.injaneity.pi-computer-use"'
+          echo "$DR" | grep -qF "identifier \"$BUNDLE_ID\""
           echo "$DR" | grep -q 'certificate leaf'
 
       - name: Notarize and staple helper apps
@@ -143,7 +291,7 @@ jobs:
           APP_SPECIFIC_PASSWORD: ${{ secrets.APP_SPECIFIC_PASSWORD }}
         run: |
           set -euo pipefail
-          APP="prebuilt/macos/universal/pi-computer-use.app"
+          APP="prebuilt/macos/universal/$APP_BUNDLE"
           ZIP="notarize-helper.zip"
           /usr/bin/ditto -c -k --keepParent "$APP" "$ZIP"
           xcrun notarytool submit "$ZIP" \
@@ -158,9 +306,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          /usr/bin/ditto -c -k --keepParent prebuilt/macos/universal/pi-computer-use.app release-assets/pi-computer-use.app.zip
+          /usr/bin/ditto -c -k --keepParent "prebuilt/macos/universal/$APP_BUNDLE" "release-assets/$RELEASE_ASSET"
           cd release-assets
-          shasum -a 256 pi-computer-use.app.zip > SHA256SUMS
+          shasum -a 256 "$RELEASE_ASSET" > SHA256SUMS
 
       - name: Upload release payload
         uses: actions/upload-artifact@v7
@@ -172,8 +320,12 @@ jobs:
 
   build-windows-helper:
     runs-on: windows-latest
+    needs: bump-version
     permissions:
       contents: read
+    env:
+      RELEASE_TAG: ${{ needs.bump-version.outputs.tag }}
+      SOURCE_REF: ${{ needs.bump-version.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -216,8 +368,12 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    needs: bump-version
     permissions:
       contents: read
+    env:
+      RELEASE_TAG: ${{ needs.bump-version.outputs.tag }}
+      SOURCE_REF: ${{ needs.bump-version.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -262,18 +418,27 @@ jobs:
     if: ${{ !inputs.assets_only }}
     runs-on: ubuntu-latest
     needs:
+      - bump-version
       - build-linux-helper
       - build-signed-helper
       - build-windows-helper
     permissions:
       actions: read
       contents: read
+    env:
+      RELEASE_TAG: ${{ needs.bump-version.outputs.tag }}
+      SOURCE_REF: ${{ needs.bump-version.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: ${{ env.SOURCE_REF }}
           persist-credentials: false
+
+      - name: Resolve fork identity
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { ROAM_APP_BUNDLE_NAME, ROAM_BUNDLE_ID, ROAM_PACKAGE_NAME, ROAM_RELEASE_ASSET } from "./roam/identity.mjs"; const values = { APP_BUNDLE: ROAM_APP_BUNDLE_NAME, BUNDLE_ID: ROAM_BUNDLE_ID, PACKAGE_NAME: ROAM_PACKAGE_NAME, RELEASE_ASSET: ROAM_RELEASE_ASSET }; for (const [key, value] of Object.entries(values)) console.log(`${key}=${value}`);' >> "$GITHUB_ENV"
 
       - name: Download release payload
         uses: actions/download-artifact@v8
@@ -299,16 +464,19 @@ jobs:
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
           RELEASE_NOTES="notes/release-v${VERSION}.md"
-          test -f "$RELEASE_NOTES"
-          grep -q '^## Features$' "$RELEASE_NOTES"
-          grep -q '^## Changelog$' "$RELEASE_NOTES"
-          grep -q '^> ' "$RELEASE_NOTES"
+          if [ -f "$RELEASE_NOTES" ]; then
+            grep -q '^## Features$' "$RELEASE_NOTES"
+            grep -q '^## Changelog$' "$RELEASE_NOTES"
+            grep -q '^> ' "$RELEASE_NOTES"
+          else
+            echo "::notice::$RELEASE_NOTES is absent; publish-release generates notes from the commit range instead."
+          fi
 
       - name: Validate release payload
         run: |
           set -euo pipefail
           cd release-assets
-          test -f pi-computer-use.app.zip
+          test -f "$RELEASE_ASSET"
           test -f windows-bridge.exe
           test -f linux-bridge-x64
           test -f linux-bridge-arm64
@@ -318,22 +486,32 @@ jobs:
           sha256sum -c SHA256SUMS
           test "$(awk 'NF == 2 { print $2 }' SHA256SUMS | sort -u | wc -l)" -eq 4
 
-      - name: Verify version is unpublished
+      - name: Verify tag target and unpublished version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
-          if gh api "repos/${GH_REPO}/git/ref/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "::error::Git tag $RELEASE_TAG already exists."
+          MANIFEST_NAME="$(node -p 'require("./package.json").name')"
+          if [ "$MANIFEST_NAME" != "$PACKAGE_NAME" ]; then
+            echo "::error::package.json publishes $MANIFEST_NAME but this release ships the fork package $PACKAGE_NAME."
+            exit 1
+          fi
+          TAG_COMMIT="$(gh api "repos/${GH_REPO}/commits/${RELEASE_TAG}" --jq '.sha' 2>/dev/null || true)"
+          if [ -z "$TAG_COMMIT" ]; then
+            echo "::error::Git tag $RELEASE_TAG is missing; bump-version pushes it before the builds run."
+            exit 1
+          fi
+          if [ "$TAG_COMMIT" != "$SOURCE_REF" ]; then
+            echo "::error::Git tag $RELEASE_TAG points at $TAG_COMMIT but this run builds $SOURCE_REF."
             exit 1
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "::error::GitHub Release $RELEASE_TAG already exists."
             exit 1
           fi
-          if npm view "@injaneity/pi-computer-use@${VERSION}" version >/dev/null 2>&1; then
+          if npm view "${PACKAGE_NAME}@${VERSION}" version >/dev/null 2>&1; then
             echo "::error::npm version $VERSION already exists."
             exit 1
           fi
@@ -342,13 +520,22 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.assets_only }}
     runs-on: ubuntu-latest
     needs:
+      - bump-version
       - build-signed-helper
       - build-linux-helper
       - build-windows-helper
     permissions:
       actions: read
       contents: write
+    env:
+      RELEASE_TAG: ${{ needs.bump-version.outputs.tag }}
+      SOURCE_REF: ${{ needs.bump-version.outputs.sha }}
     steps:
+      - name: Resolve fork identity
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { ROAM_RELEASE_ASSET } from "./roam/identity.mjs"; console.log(`RELEASE_ASSET=${ROAM_RELEASE_ASSET}`);' >> "$GITHUB_ENV"
+
       - name: Download release payload
         uses: actions/download-artifact@v8
         with:
@@ -375,7 +562,7 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          test -f pi-computer-use.app.zip
+          test -f "$RELEASE_ASSET"
           test -f windows-bridge.exe
           test -f linux-bridge-x64
           test -f linux-bridge-arm64
@@ -385,14 +572,14 @@ jobs:
           sha256sum -c SHA256SUMS
           test "$(awk 'NF == 2 { print $2 }' SHA256SUMS | sort -u | wc -l)" -eq 4
           gh release upload "$RELEASE_TAG" \
-            pi-computer-use.app.zip \
+            "$RELEASE_ASSET" \
             windows-bridge.exe \
             linux-bridge-x64 \
             linux-bridge-arm64 \
             SHA256SUMS \
             --clobber
 
-          expected_asset_names="$(printf '%s\n' SHA256SUMS pi-computer-use.app.zip windows-bridge.exe linux-bridge-x64 linux-bridge-arm64 | sort)"
+          expected_asset_names="$(printf '%s\n' SHA256SUMS "$RELEASE_ASSET" windows-bridge.exe linux-bridge-x64 linux-bridge-arm64 | sort)"
           actual_asset_names="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | sort)"
           if [[ "$actual_asset_names" != "$expected_asset_names" ]]; then
             echo "::error::GitHub Release asset set does not match expected files."
@@ -402,11 +589,16 @@ jobs:
 
   publish-release:
     runs-on: macos-14
-    needs: validate-release
+    needs:
+      - bump-version
+      - validate-release
     permissions:
       actions: read
       contents: write
       id-token: write
+    env:
+      RELEASE_TAG: ${{ needs.bump-version.outputs.tag }}
+      SOURCE_REF: ${{ needs.bump-version.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -423,6 +615,11 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Resolve fork identity
+        run: |
+          set -euo pipefail
+          node --input-type=module -e 'import { ROAM_APP_BUNDLE_NAME, ROAM_PACKAGE_NAME, ROAM_RELEASE_ASSET } from "./roam/identity.mjs"; const values = { APP_BUNDLE: ROAM_APP_BUNDLE_NAME, PACKAGE_NAME: ROAM_PACKAGE_NAME, RELEASE_ASSET: ROAM_RELEASE_ASSET }; for (const [key, value] of Object.entries(values)) console.log(`${key}=${value}`);' >> "$GITHUB_ENV"
 
       - name: Download release payload
         uses: actions/download-artifact@v8
@@ -447,9 +644,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p prebuilt/macos/universal prebuilt/linux/x64 prebuilt/linux/arm64
-          rm -rf prebuilt/macos/universal/pi-computer-use.app
-          /usr/bin/ditto -x -k release-assets/pi-computer-use.app.zip prebuilt/macos/universal
-          codesign --verify --strict prebuilt/macos/universal/pi-computer-use.app
+          rm -rf "prebuilt/macos/universal/$APP_BUNDLE"
+          /usr/bin/ditto -x -k "release-assets/$RELEASE_ASSET" prebuilt/macos/universal
+          codesign --verify --strict "prebuilt/macos/universal/$APP_BUNDLE"
           test -f prebuilt/windows/windows-bridge.exe
           cp release-linux/linux-bridge-x64 prebuilt/linux/x64/linux-bridge
           cp release-linux/linux-bridge-arm64 prebuilt/linux/arm64/linux-bridge
@@ -473,7 +670,36 @@ jobs:
           echo "PACKAGE_TARBALL=$PACKAGE_TARBALL" >> "$GITHUB_ENV"
 
       - name: Publish npm package
-        run: npm publish "$PACKAGE_TARBALL" --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          MANIFEST_NAME="$(node -p 'require("./package.json").name')"
+          if [ "$MANIFEST_NAME" != "$PACKAGE_NAME" ]; then
+            echo "::error::package.json name $MANIFEST_NAME does not match the fork identity $PACKAGE_NAME."
+            exit 1
+          fi
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::NPM_TOKEN is not set. Add a granular npm access token with read/write on the @roam-agent scope as the repository secret NPM_TOKEN."
+            exit 1
+          fi
+          echo "publishing $PACKAGE_NAME@$(node -p 'require(\"./package.json\").version') from $PACKAGE_TARBALL"
+          npm publish "$PACKAGE_TARBALL" --access public --provenance
+
+      - name: Confirm the registry serves this version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # The publish already succeeded; a fresh version becomes readable only
+          # after its packument propagates, so a slow index is a warning.
+          VERSION="$(node -p 'require("./package.json").version')"
+          for wait in 5 10 15 20 30 30 30 45; do
+            if npm view "$PACKAGE_NAME@$VERSION" version --prefer-online; then
+              exit 0
+            fi
+            sleep "$wait"
+          done
+          echo "::warning::$PACKAGE_NAME@$VERSION is published but reads still return not-found; registry propagation lags."
 
       - name: Create GitHub tag and release
         env:
@@ -482,15 +708,111 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
+          NOTES_ARGS=()
+          if [ -f "notes/release-v${VERSION}.md" ]; then
+            NOTES_ARGS=(--notes-file "notes/release-v${VERSION}.md")
+          else
+            # An auto-bumped version has no notes file yet: let GitHub list the
+            # commits and pull requests since the previous release.
+            gh api --method POST "repos/${GH_REPO}/releases/generate-notes" \
+              -f tag_name="$RELEASE_TAG" \
+              -f target_commitish="$SOURCE_REF" \
+              --jq .body > generated-release-notes.md
+            NOTES_ARGS=(--notes-file generated-release-notes.md)
+          fi
           gh release create "$RELEASE_TAG" \
             --target "$SOURCE_REF" \
             --title "$RELEASE_TAG" \
-            --notes-file "notes/release-v${VERSION}.md" \
-            release-assets/pi-computer-use.app.zip \
+            "${NOTES_ARGS[@]}" \
+            "release-assets/$RELEASE_ASSET" \
             release-assets/windows-bridge.exe \
             release-assets/linux-bridge-x64 \
             release-assets/linux-bridge-arm64 \
             release-assets/SHA256SUMS
-          expected="$(printf '%s\n' SHA256SUMS linux-bridge-arm64 linux-bridge-x64 pi-computer-use.app.zip windows-bridge.exe | sort)"
+          expected="$(printf '%s\n' SHA256SUMS linux-bridge-arm64 linux-bridge-x64 "$RELEASE_ASSET" windows-bridge.exe | sort)"
           actual="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | sort)"
           test "$actual" = "$expected"
+
+  notify:
+    name: Notify ntfy
+    # Runs after the release jobs whatever they decided, so a failed build or
+    # publish still produces a notification. Skipped runs (assets_only) and
+    # cancelled runs do not notify.
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    needs:
+      - bump-version
+      - validate-release
+      - publish-release
+      - update-github-release-assets
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ needs.bump-version.outputs.tag }}
+      SOURCE_REF: ${{ needs.bump-version.outputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+
+      - name: Send ntfy notification
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ vars.NTFY_SERVER || 'https://ntfy.sh' }}
+          BUMP_RESULT: ${{ needs.bump-version.result }}
+          BUMPED: ${{ needs.bump-version.outputs.bumped }}
+          VALIDATE_RESULT: ${{ needs.validate-release.result }}
+          PUBLISH_RESULT: ${{ needs.publish-release.result }}
+          ASSETS_RESULT: ${{ needs.update-github-release-assets.result }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NTFY_TOPIC:-}" ]; then
+            echo "::notice::NTFY_TOPIC is not set; skipping the ntfy notification."
+            exit 0
+          fi
+
+          RELEASE_TAG="${RELEASE_TAG:-untagged}"
+          PACKAGE_NAME="$(node --input-type=module -e 'import { ROAM_PACKAGE_NAME } from "./roam/identity.mjs"; console.log(ROAM_PACKAGE_NAME);')"
+          VERSION="$(node -p 'require("./package.json").version')"
+
+          outcome=success
+          for result in "$BUMP_RESULT" "$VALIDATE_RESULT" "$PUBLISH_RESULT" "$ASSETS_RESULT"; do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              outcome=failure
+            fi
+          done
+
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          NPM_URL="https://www.npmjs.com/package/${PACKAGE_NAME}/v/${VERSION}"
+          RELEASE_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+
+          if [ "$outcome" = failure ]; then
+            title="${PACKAGE_NAME} ${RELEASE_TAG} failed"
+            tags=rotating_light
+            priority=high
+          elif [ "$ASSETS_RESULT" = "success" ] && [ "$PUBLISH_RESULT" != "success" ]; then
+            title="${PACKAGE_NAME} ${RELEASE_TAG} helper assets updated"
+            tags=wrench
+            priority=default
+          else
+            title="${PACKAGE_NAME} ${RELEASE_TAG} released"
+            tags=white_check_mark
+            priority=default
+          fi
+
+          body="$(printf '%s\n' \
+            "package: ${PACKAGE_NAME}@${VERSION}" \
+            "tag: ${RELEASE_TAG} (source ${SOURCE_REF}) | bumped: ${BUMPED}" \
+            "bump: ${BUMP_RESULT} | validate: ${VALIDATE_RESULT} | publish: ${PUBLISH_RESULT} | assets: ${ASSETS_RESULT}" \
+            "npm: ${NPM_URL}" \
+            "release: ${RELEASE_URL}" \
+            "run: ${RUN_URL}")"
+          curl --fail --silent --show-error --max-time 20 \
+            -H "Title: ${title}" \
+            -H "Tags: ${tags}" \
+            -H "Priority: ${priority}" \
+            -H "Click: ${RUN_URL}" \
+            -d "${body}" \
+            "${NTFY_SERVER%/}/${NTFY_TOPIC}"

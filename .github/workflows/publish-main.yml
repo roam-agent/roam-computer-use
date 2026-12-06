@@ -25,8 +25,12 @@ on:
 permissions:
   contents: read
 
+# Shared with publish-npm.yml, which pushes its version bump to main before it
+# builds. Serializing both means this push-to-main publisher runs after that
+# release finishes, finds the version already on the registry, and skips instead
+# of racing it.
 concurrency:
-  group: publish-npm-main
+  group: npm-release
   cancel-in-progress: false
 
 jobs:

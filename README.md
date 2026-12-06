@@ -14,7 +14,7 @@ New to computer use? Start with: [Wait, what exactly is Computer Use?](https://z
 
 ## What this package does
 
-This is a Pi extension. After installation, Pi agents get tools for:
+This is a Roam extension. After installation, Roam agents get tools for:
 
 - finding open apps and windows
 - observing what is visible in a window
@@ -34,18 +34,18 @@ Computer use is most helpful when the only available interface is the app on scr
 ## Install
 
 ```bash
-pi install npm:@roam-agent/roam-computer-use
+roam install npm:@roam-agent/roam-computer-use
 ```
 
-Start Pi and complete the platform setup flow.
+Start Roam and complete the platform setup flow.
 
 On macOS, the runtime installs the helper per user at `~/Applications/roam-computer-use.app` and requests Accessibility and Screen Recording. Existing writable system-wide installs remain at `/Applications/roam-computer-use.app`. Enable both grants for that app in System Settings, then choose Recheck. The [macOS reference](./docs/content/docs/reference/platforms/macos/accessibility.mdx#trust-and-permission) documents the exact APIs and avoids relying on version-specific pane labels.
 
 On Windows, use an interactive desktop session. Windows support uses the platform accessibility APIs and does not use the macOS helper app.
 
-On Linux, run Pi inside the target user's graphical session with a working AT-SPI2 accessibility bus. AT-SPI semantic operations remain background-first. X11 additionally supports EWMH window metadata/focus, window capture, and policy-gated XTEST physical input; strict headless/background policies never use focus or XTEST. Native Wayland remains semantic-only; diagnostics reads portal capability properties without creating a session, and interactive portal use is disabled. See [Linux support](./docs/content/docs/how-to-guides/linux.mdx) for the exact capability matrix and portal status.
+On Linux, run Roam inside the target user's graphical session with a working AT-SPI2 accessibility bus. AT-SPI semantic operations remain background-first. X11 additionally supports EWMH window metadata/focus, window capture, and policy-gated XTEST physical input; strict headless/background policies never use focus or XTEST. Native Wayland remains semantic-only; diagnostics reads portal capability properties without creating a session, and interactive portal use is disabled. See [Linux support](./docs/content/docs/how-to-guides/linux.mdx) for the exact capability matrix and portal status.
 
-Use `/computer-use` inside Pi to show the active configuration and where it came from.
+Use `/computer-use` inside Roam to show the active configuration and where it came from.
 
 ## Main tools
 

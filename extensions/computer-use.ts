@@ -24,6 +24,8 @@ import {
 	shutdownComputerUseSession,
 } from "../src/bridge.ts";
 import { getComputerUseConfig, getLoadedComputerUseConfig, loadComputerUseConfig } from "../src/config.ts";
+// Fork overlay: user-facing product name, so the palette and status never say upstream's name.
+import { ROAM_APP_NAME } from "../roam/index.ts";
 
 const stateId = Type.String({ description: "Required state id owning every @e ref used by this operation" });
 const point = { x: Type.Number(), y: Type.Number() };
@@ -179,7 +181,7 @@ const COMPUTER_USE_TOOL_NAMES = new Set(COMPUTER_USE_TOOLS.map((tool) => tool.na
 function formatConfigStatus(): string {
 	const loaded = getLoadedComputerUseConfig();
 	return [
-		"pi-computer-use configuration",
+		`${ROAM_APP_NAME} configuration`,
 		`browser_use: ${loaded.config.browser_use ? "enabled" : "disabled"}`,
 		`managed_browser: ${loaded.config.managed_browser}`,
 		`headless: ${loaded.config.headless ? "enabled" : "disabled"}`,
@@ -200,7 +202,7 @@ export default function computerUseExtension(pi: ExtensionAPI): void {
 	for (const tool of COMPUTER_USE_TOOLS) pi.registerTool(tool);
 
 	pi.registerCommand(COMPUTER_USE_COMMAND_NAME, {
-		description: "Show pi-computer-use configuration",
+		description: `Show ${ROAM_APP_NAME} configuration`,
 		handler: async (_args, ctx) => {
 			loadComputerUseConfig(ctx.cwd);
 			ctx.ui.notify(formatConfigStatus(), "info");

@@ -23,9 +23,9 @@ name: Release
 # `package.json` disagrees with it.
 #
 # The bump commit would otherwise wake `.github/workflows/publish-main.yml`, which
-# publishes on every push to main. Both workflows share one concurrency group, so
-# the push-to-main run queues behind this release, finds the version already on the
-# registry, and skips.
+# releases on every push to main. Both workflows share one concurrency group, so the
+# push-to-main run queues behind this release and then skips the bump it is handed:
+# its HEAD already carries the tag this workflow pushed.
 #
 # Required repository secrets:
 # - NPM_TOKEN: granular npm access token with read/write on the @roam-agent scope.

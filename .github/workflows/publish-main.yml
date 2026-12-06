@@ -1,19 +1,29 @@
-# Publishes @roam-agent/roam-computer-use to npm on every push to main.
+# Publishes @roam-agent/roam-computer-use on every push to main.
 #
-# The published tarball is the one verified here, not a rebuild: the fork's helper
-# binaries in roam/bridge/ are committed and checked by `npm run test:bridge-set`,
-# so publishing needs no native toolchain beyond what the tests use.
+# The pushed commit is never published as-is: its package.json version has almost
+# certainly been released already (it is the version the last release left behind),
+# so this workflow rolls the patch field forward to the first version the registry
+# does not serve, commits `chore(release): vX.Y.Z` with that bump, tags it, pushes
+# both to main, and hands the tag to `.github/workflows/publish-npm.yml`. That
+# workflow then builds and validates the helpers and the npm tarball, publishes,
+# writes the GitHub release, and sends the ntfy summary. "Publish on push" therefore
+# means every push to main ships the next patch version.
 #
-# Publishing is idempotent by version. If package.json's version is already on the
-# registry the run logs a notice and publishes nothing, so ordinary pushes are
-# green and a release is "bump the version, push to main".
+# Publishing never happens on the pushed commit itself, so the checks in the release
+# workflow still run on the exact commit that produces the tarball.
+#
+# Two commits are skipped instead of released:
+# - a commit that already carries an exact tag: the release workflow tags the bump it
+#   pushes and has already published that version,
+# - a `chore(release): vX.Y.Z` commit, which is a version bump by construction.
+# Without those guards each bump would trigger another bump, forever.
+#
+# A registry it cannot read stops the run instead of guessing: an unreachable or
+# failing registry is an error, only a definite 404 counts as "version free".
 #
 # Requires repository secret NPM_TOKEN: a granular access token with read/write on
-# the @roam-agent scope. Provenance attestation needs `id-token: write` and a
-# public repository; drop `--provenance` if the repository is private. Once the
-# package exists on npm, npm trusted publishing can replace the token: link this
-# workflow on the package settings page and delete the secret; the OIDC token is
-# then used automatically.
+# the @roam-agent scope (used by the release workflow). RELEASE_PUSH_TOKEN is an
+# optional PAT for a protected default branch that rejects GITHUB_TOKEN pushes.
 
 name: Publish to npm
 
@@ -25,116 +35,145 @@ on:
 permissions:
   contents: read
 
-# Shared with publish-npm.yml, which pushes its version bump to main before it
-# builds. Serializing both means this push-to-main publisher runs after that
-# release finishes, finds the version already on the registry, and skips instead
-# of racing it.
+# Shared with publish-npm.yml: a bump commit pushed here must never race the
+# release workflow for the same version.
 concurrency:
   group: npm-release
   cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Verify package
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-
-      - name: Check suite
-        run: npm test
-
-      - name: Build and check the tarball
-        run: |
-          npm pack --ignore-scripts --silent > /tmp/tarball-name
-          TARBALL="$(tail -n1 /tmp/tarball-name)"
-          node scripts/check-package-assets.mjs "$TARBALL"
-          echo "TARBALL=$TARBALL" >> "$GITHUB_ENV"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: npm-tarball
-          path: ${{ env.TARBALL }}
-          if-no-files-found: error
-          retention-days: 7
-
-  publish:
-    name: Publish to npm
-    needs: verify
+  release:
+    name: Bump version
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      id-token: write
+      contents: write
+      actions: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      skipped: ${{ steps.guard.outputs.skip }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_PUSH_TOKEN || github.token }}
 
-      - uses: actions/setup-node@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: npm-tarball
-
-      - name: Decide whether this version is new
-        id: version
-        run: |
-          PKG="$(node -p 'require("./package.json").name')"
-          VERSION="$(node -p 'require("./package.json").version')"
-          echo "publishing $PKG@$VERSION"
-          echo "package=$PKG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          if npm view "$PKG@$VERSION" version >/dev/null 2>&1; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$PKG@$VERSION is already on the registry; bump the version to release."
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Require publish credentials
-        if: steps.version.outputs.publish == 'true'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::error::NPM_TOKEN is not set. Add a granular npm access token with read/write on the @roam-agent scope as the repository secret NPM_TOKEN (Settings -> Secrets and variables -> Actions -> New repository secret)."
-            exit 1
-          fi
-
-      - name: Publish
-        if: steps.version.outputs.publish == 'true'
+      - name: Decide whether this commit needs a release
+        id: guard
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          tarballs=(*.tgz)
-          if [ "${#tarballs[@]}" -ne 1 ]; then
-            echo "::error::expected exactly one tarball, found ${#tarballs[@]}"
+          write() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+          if TAG="$(git describe --tags --exact-match HEAD 2>/dev/null)"; then
+            write skip true
+            echo "::notice::HEAD $(git rev-parse --short HEAD) already carries $TAG; that version is the release workflow's."
+            exit 0
+          fi
+          if git log -1 --pretty=%s | grep -qE '^chore\(release\): v'; then
+            write skip true
+            echo "::notice::HEAD is a version-bump commit; releasing it would bump forever."
+            exit 0
+          fi
+          write skip false
+
+      - name: Compute next version
+        id: version
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+        run: |
+          set -euo pipefail
+          write() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+
+          PACKAGE_NAME="$(node --input-type=module -e 'import { ROAM_PACKAGE_NAME } from "./roam/identity.mjs"; console.log(ROAM_PACKAGE_NAME);')"
+          MANIFEST_NAME="$(node -p 'require("./package.json").name')"
+          if [ "$MANIFEST_NAME" != "$PACKAGE_NAME" ]; then
+            echo "::error::package.json publishes $MANIFEST_NAME but the fork identity is $PACKAGE_NAME."
             exit 1
           fi
-          npm publish "${tarballs[0]}" --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          if printf '%s' "$BRANCH" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::$BRANCH is a commit; bumping needs a branch to push to."
+            exit 1
+          fi
 
-      - name: Confirm the registry serves this version
-        if: steps.version.outputs.publish == 'true'
-        run: |
-          # The publish already succeeded; a fresh version becomes readable only
-          # after its packument propagates, so a slow index is a warning.
-          # --prefer-online defeats npm's cached 404 from the version check above.
-          for wait in 5 10 15 20 30 30 30 45; do
-            if npm view "${{ steps.version.outputs.package }}@${{ steps.version.outputs.version }}" version --prefer-online; then
-              exit 0
+          CURRENT="$(node -p 'require("./package.json").version')"
+          npm version patch --no-git-tag-version --no-audit --no-fund >/dev/null
+          NEXT="$(node -p 'require("./package.json").version')"
+          if [ "$CURRENT" = "$NEXT" ]; then
+            echo "::error::npm version patch left the version at $CURRENT."
+            exit 1
+          fi
+
+          # The registry is the source of truth for whether a version is taken: a
+          # published version can never be reused, so roll the patch field forward
+          # one at a time until it is free (0.5.4 taken -> 0.5.5).
+          registry_state() {
+            # 0 = published, 1 = free, 2 = could not tell.
+            local error_file="${RUNNER_TEMP:-/tmp}/npm-view-error.log"
+            if npm view "$1" version --prefer-online >/dev/null 2>"$error_file"; then
+              return 0
             fi
-            sleep "$wait"
+            if grep -qE 'E404|404 Not Found' "$error_file"; then
+              return 1
+            fi
+            cat "$error_file" >&2
+            return 2
+          }
+
+          ATTEMPT=0
+          while :; do
+            ATTEMPT=$((ATTEMPT + 1))
+            if [ "$ATTEMPT" -gt 25 ]; then
+              echo "::error::${PACKAGE_NAME}@${NEXT} stayed taken through 25 patch bumps."
+              exit 1
+            fi
+            STATE=0
+            registry_state "${PACKAGE_NAME}@${NEXT}" || STATE=$?
+            case "$STATE" in
+              0) ;;
+              1) break ;;
+              *)
+                echo "::error::could not confirm whether ${PACKAGE_NAME}@${NEXT} is published; refusing to bump blind."
+                exit 1
+                ;;
+            esac
+            echo "${PACKAGE_NAME}@${NEXT} is already published; bumping the patch field."
+            npm version patch --no-git-tag-version --no-audit --no-fund >/dev/null
+            ROLLED="$(node -p 'require("./package.json").version')"
+            if [ "$ROLLED" = "$NEXT" ]; then
+              echo "::error::npm version patch left the version at $NEXT."
+              exit 1
+            fi
+            NEXT="$ROLLED"
           done
-          echo "::warning::${{ steps.version.outputs.package }}@${{ steps.version.outputs.version }} is published but reads still return not-found; registry propagation lags."
+
+          TAG="v${NEXT}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "chore(release): ${TAG}"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "HEAD:${BRANCH}"
+          git push origin "refs/tags/${TAG}"
+
+          write tag "$TAG"
+          echo "bumped $CURRENT -> $NEXT and pushed $TAG to $BRANCH"
+
+      - name: Hand the tag to the release workflow
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN || github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+        run: |
+          set -euo pipefail
+          if gh workflow run publish-npm.yml --ref "$BRANCH" -f tag="$TAG"; then
+            echo "::notice::Dispatched the Release workflow for $TAG; it builds, publishes, and creates the GitHub release."
+          else
+            echo "::error::Bumped and tagged $TAG but could not dispatch the Release workflow; run it manually with tag=$TAG."
+            exit 1
+          fi

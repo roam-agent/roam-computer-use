@@ -236,26 +236,30 @@ jobs:
         with:
           name: npm-tarball
 
-      - name: Diagnose trusted publishing
+      - name: Check trusted publishing
+        env:
+          PACKAGE: ${{ needs.prepare.outputs.name }}
         run: |
           set -uo pipefail
-          echo "npm $(npm --version), node $(node --version), workflow ${GITHUB_WORKFLOW_REF}"
           if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
-            echo "::warning::no OIDC grant on this runner (ACTIONS_ID_TOKEN_REQUEST_URL/TOKEN unset)"
-            exit 0
+            echo "::error::this job has no OIDC grant; add 'permissions: id-token: write' to the publish job."
+            exit 1
           fi
-          id_json="$(curl -sS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" -H "Accept: application/json" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org")" || true
-          id_token="$(printf '%s' "$id_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).value||"")}catch{console.log("")}})')"
+          id_token="$(curl -sS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" -H "Accept: application/json" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).value||"")}catch{console.log("")}})')"
           if [ -z "$id_token" ]; then
-            echo "::warning::OIDC token request returned no value: $(printf '%s' "$id_json" | head -c 300)"
-            exit 0
+            echo "::error::GitHub refused to issue an OIDC token for the npm audience."
+            exit 1
           fi
-          echo "OIDC id_token acquired"
-          printf '%s' "$id_token" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(Buffer.from(s.split(".")[1],"base64").toString());console.log(JSON.stringify({repository:p.repository,workflow_ref:p.job_workflow_ref||p.workflow_ref,ref:p.ref,environment:p.environment,visibility:p.repository_visibility},null,0))})'
-          status="$(curl -sS -o /tmp/exchange.json -w '%{http_code}' -X POST -H "Authorization: Bearer ${id_token}" -H "Accept: application/json" "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@roam-agent%2froam-computer-use")" || true
-          echo "token exchange status: ${status}"
-          head -c 600 /tmp/exchange.json || true
-          echo
+          encoded="${PACKAGE//\//%2f}"
+          status="$(curl -sS -o "${RUNNER_TEMP}/exchange.json" -w '%{http_code}' -X POST             -H "Authorization: Bearer ${id_token}" -H "Accept: application/json"             "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${encoded}")" || status="000"
+          case "$status" in
+            2*|3*) echo "npm accepted the OIDC exchange for ${PACKAGE}"; exit 0 ;;
+          esac
+          # npm answers 404 "package not found" when the package has no trusted
+          # publisher entry, which is the one setting this workflow cannot do for you.
+          echo "::error::npm refused the OIDC exchange for ${PACKAGE} (HTTP ${status}): $(head -c 300 "${RUNNER_TEMP}/exchange.json")"
+          echo "::error::add a trusted publisher at https://www.npmjs.com/package/${PACKAGE}/access — GitHub Actions, organization roam-agent, repository roam-computer-use, workflow filename publish-main.yml, environment npm-publish, npm publish allowed."
+          exit 1
 
       - name: Publish
         env:
@@ -277,7 +281,7 @@ jobs:
           fi
           # OIDC publishes get provenance automatically; --provenance keeps the
           # token fallback path attested too.
-          npm publish "${tarballs[0]}" --access public --provenance --loglevel=verbose
+          npm publish "${tarballs[0]}" --access public --provenance
 
       - name: Confirm the registry serves this version
         env:

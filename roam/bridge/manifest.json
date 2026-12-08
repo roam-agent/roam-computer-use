@@ -1,20 +1,37 @@
 {
 	"generatedBy": "scripts/refresh-roam-bridge.mjs",
 	"packageName": "@roam-agent/roam-computer-use",
-	"source": "roam/native/macos/bridge.swift",
-	"protocolVersion": 7,
+	"platforms": {
+		"macos": {
+			"protocolVersion": 7,
+			"source": "roam/native/macos/bridge.swift"
+		},
+		"windows": {
+			"protocolVersion": 4,
+			"source": "native/windows/bridge-rs"
+		}
+	},
 	"artifacts": [
 		{
 			"path": "macos/arm64/bridge",
+			"platform": "macos",
 			"arch": "arm64",
 			"bytes": 622320,
 			"sha256": "8f60586f7d303c460cf3387a9349c237b8f98db4634bbdd92a6f402ba3538603"
 		},
 		{
 			"path": "macos/x64/bridge",
+			"platform": "macos",
 			"arch": "x64",
 			"bytes": 653088,
 			"sha256": "e21124c70d32329ec69ae6a91ab58e7e05f5cc7e1f5fb5023eb1e43ecd69c7cd"
+		},
+		{
+			"path": "windows/windows-bridge.exe",
+			"platform": "windows",
+			"arch": "x64",
+			"bytes": 1029632,
+			"sha256": "7aab3137762f406ff6aeb2a78de897b3e132229d7ff0a8e537eb96d4b4062642"
 		}
 	]
 }

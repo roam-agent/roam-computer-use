@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ROAM_APP_NAME, ROAM_BUNDLE_ID } from "../roam/identity.mjs";
-import { refreshRoamBridgeSet } from "./lib/roam-bridge.mjs";
+import { refreshRoamBridgeSet, WINDOWS_PLATFORM, forkPrebuiltWindowsPath } from "./lib/roam-bridge.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const macosSourcePaths = macosSourcePathsFor(rootDir);
@@ -146,7 +146,7 @@ async function buildWindowsHelper(prebuiltOutput) {
 	}
 	const prebuiltDir = prebuiltOutput
 		? path.resolve(process.cwd(), prebuiltOutput, "..")
-		: path.join(rootDir, "prebuilt", "windows");
+		: path.dirname(forkPrebuiltWindowsPath());
 	const manifestPath = path.join(windowsCrateDir, "Cargo.toml");
 
 	console.log("Building Windows helper with cargo...");
@@ -176,6 +176,13 @@ async function buildWindowsHelper(prebuiltOutput) {
 	await fs.copyFile(cargoOutput, prebuiltDest);
 	await fs.chmod(prebuiltDest, 0o755);
 	console.log(`Built Windows helper at ${prebuiltDest}`);
+	// An explicit --output is a scratch build — the checks that exercise this script
+	// write into temp dirs — so it must not rewrite the committed bridge set. The
+	// default destination is the fork prebuilt, which is what the bridge set mirrors.
+	if (!prebuiltOutput) {
+		await refreshRoamBridgeSet({ platforms: [WINDOWS_PLATFORM] });
+		console.log("Fork bridge set refreshed from the Windows build");
+	}
 }
 
 function linuxBinaryPath(crateDir, target) {

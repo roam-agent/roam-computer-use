@@ -365,15 +365,21 @@ jobs:
       - name: Build Windows helper
         run: node scripts/build-native.mjs --platform windows
 
+      # build:windows writes the fork prebuilt and promotes it into roam/bridge, which is
+      # the copy an npm install actually resolves first. The bridge set is verified here
+      # because these checks are pure file inspection, so they run on a Windows host.
       - name: Validate Windows helper
         shell: bash
-        run: test -f prebuilt/windows/windows-bridge.exe
+        run: |
+          test -f roam/prebuilt/windows/windows-bridge.exe
+          test -f roam/bridge/windows/windows-bridge.exe
+          npm run test:bridge-set
 
       - name: Upload Windows helper payload
         uses: actions/upload-artifact@v7
         with:
           name: windows-helper-${{ env.VERSION }}
-          path: prebuilt/windows/windows-bridge.exe
+          path: roam/prebuilt/windows/windows-bridge.exe
           if-no-files-found: error
           retention-days: 14
 
@@ -583,6 +589,8 @@ jobs:
           name: signed-helper-${{ env.VERSION }}
           path: release-assets
 
+      # Lands in the upstream-twin fallback location; the copy installations prefer is the
+      # committed roam/bridge/windows/windows-bridge.exe that ships with the tarball.
       - name: Download Windows helper payload
         uses: actions/download-artifact@v8
         with:

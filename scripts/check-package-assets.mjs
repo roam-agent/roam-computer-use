@@ -6,18 +6,20 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { ROAM_APP_BUNDLE_NAME, ROAM_BRIDGE_PLATFORM } from "../roam/identity.mjs";
+import { ROAM_APP_BUNDLE_NAME } from "../roam/identity.mjs";
 
 const execFileAsync = promisify(execFile);
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // Always packaged: the fork-owned helper set is what installations resolve, so a
-// tarball without it would install an upstream binary or none at all.
+// tarball without it would install an upstream binary or none at all. Each artifact
+// path comes from the manifest rather than a macOS-shaped template, because the
+// Windows helper is `windows/windows-bridge.exe`, not `macos/<arch>/bridge`.
 const manifest = JSON.parse(await readFile(path.join(rootDir, "roam", "bridge", "manifest.json"), "utf8"));
 const required = [
 	"package/package.json",
 	"package/roam/bridge/manifest.json",
-	...manifest.artifacts.map((artifact) => `package/roam/bridge/${ROAM_BRIDGE_PLATFORM}/${artifact.arch}/bridge`),
+	...manifest.artifacts.map((artifact) => `package/roam/bridge/${artifact.path}`),
 ];
 
 // A postinstall or runtime script that imports a sibling module the tarball does
@@ -26,8 +28,12 @@ const packagedModuleRoots = ["package/scripts/", "package/roam/"];
 const importPattern = /(?:^|\s)(?:import|export)\s(?:[^'"]*?from\s*)?["'](\.[^"']*)["']/g;
 
 // Packaged only when the checkout carries them: other platforms and the signed
-// universal app are assembled by the release workflow, not committed.
+// universal app are assembled by the release workflow, not committed. The fork's own
+// Windows helper is no longer one of these — it is in the bridge set above — but the
+// upstream prebuilt still ships when a checkout happens to have it, since an npm
+// install of an older release may be the only thing a machine has.
 const optional = [
+	"package/roam/prebuilt/windows/windows-bridge.exe",
 	"package/prebuilt/windows/windows-bridge.exe",
 	"package/prebuilt/linux/x64/linux-bridge",
 	"package/prebuilt/linux/arm64/linux-bridge",
@@ -80,7 +86,12 @@ async function assertModuleClosure(tarball, files) {
 }
 
 async function createTarball() {
-	const { stdout } = await execFileAsync("npm", ["pack", "--ignore-scripts", "--silent"], { encoding: "utf8", maxBuffer: 1024 * 1024 });
+	const options = { encoding: "utf8", maxBuffer: 1024 * 1024 };
+	// On Windows `npm` is npm.cmd, which execFile can only launch through a shell. The
+	// command is a constant, so nothing caller-controlled reaches that shell.
+	const { stdout } = process.platform === "win32"
+		? await execFileAsync("npm pack --ignore-scripts --silent", { ...options, shell: true })
+		: await execFileAsync("npm", ["pack", "--ignore-scripts", "--silent"], options);
 	const filename = stdout.trim().split("\n").reverse().find((line) => line.endsWith(".tgz"));
 	assert.ok(filename, "npm pack did not produce a tarball");
 	return filename;

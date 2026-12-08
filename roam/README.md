@@ -35,7 +35,10 @@ dispatch through TypeScript:
 
 `roam/native-sources.mjs` is the single resolver both sides agree on: a fork twin
 wins, an upstream-only file still builds. `native/windows/` and `native/linux/`
-have no fork twin today, so they build from upstream unchanged.
+have no fork twin today — the Windows and Linux helpers still compile from
+upstream sources unchanged — but a Windows build output is fork-owned once it
+lands in `roam/prebuilt/windows/` and `roam/bridge/windows/`, which is what makes
+it survive an npm upgrade.
 
 ```ts
 `npm run test:fork-scope` enforces this: a staged path outside the fork's own
@@ -55,15 +58,21 @@ to the barrel `index.ts`.
    Changing identity here is a shipping step: a bundle-id change invalidates
    macOS TCC grants, so reinstall the helper and re-enable Accessibility and
    Screen Recording.
-2. **Fork bridge set** (`bridge/`) — the fork-owned macOS helper binaries:
-   `bridge/macos/<arch>/bridge` for `arm64` and `x64`, plus `bridge/manifest.json`
-   recording the protocol version, the Swift source it came from, and a SHA-256
-   per artifact. Generated, never hand-edited: `node scripts/build-native.mjs`
-   writes `roam/prebuilt/macos/<arch>/bridge` and refreshes this set, and
-   `npm run bridge:refresh` re-syncs the two. `scripts/setup-helper.mjs` installs
-   from here first and only falls back to `roam/prebuilt/` when the set is absent,
-   so an upstream sync cannot silently reinstate upstream artifacts;
-   `npm run test:bridge-set` enforces all of it.
+2. **Fork bridge set** (`bridge/`) — the fork-owned helper binaries for every
+   platform the extension ships on: `bridge/macos/<arch>/bridge` for `arm64` and
+   `x64`, and `bridge/windows/windows-bridge.exe` (one x64 PE), plus
+   `bridge/manifest.json` recording, per platform, the protocol version and source
+   it came from, and a SHA-256 per artifact. Generated, never hand-edited:
+   `node scripts/build-native.mjs` writes `roam/prebuilt/macos/<arch>/bridge` and
+   `npm run build:windows` writes `roam/prebuilt/windows/windows-bridge.exe`, each
+   refreshing this set, and `npm run bridge:refresh` re-syncs the two (add
+   `--strict` to fail instead of skipping a platform with no fork build).
+   `scripts/setup-helper.mjs` installs from the set first, then `roam/prebuilt/`,
+   then upstream's `prebuilt/` — reporting that last case rather than passing an
+   untraceable binary off as the fork build — with a cargo source build only as the
+   final fallback, so an upstream sync cannot silently reinstate upstream artifacts.
+   `npm run test:bridge-set` enforces all of it; it reads Mach-O and PE headers
+   directly instead of shelling out to `file`, so the same check runs on Windows.
 3. **Redirection wiring** (`redirect.ts`) — which helper app bundle, executable,
    and socket a request is redirected to. Precedence: explicit
    `PI_COMPUTER_USE_HELPER_APP_PATH` > legacy `/Applications` install (when
@@ -98,4 +107,7 @@ with bare `node`; keep a matching `.d.mts` next to each so `redirect.ts` and
 Bumping `ROAM_HELPER_PROTOCOL_VERSION` is a **shipping step**, not just an edit:
 regenerate `roam/prebuilt/macos/{arm64,x64}/bridge` (`npm run build:native`, which
 also refreshes `roam/bridge/`), or every installed helper will be reported — and
-now actively repaired — as stale.
+now actively repaired — as stale. `WINDOWS_HELPER_PROTOCOL_VERSION` in
+`roam/src/platform/windows/helper.ts` is the same step on the other platform
+(`npm run build:windows` on a Windows host), and `npm run test:bridge-set` fails if
+either version and its committed binary disagree.

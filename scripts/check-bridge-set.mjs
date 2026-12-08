@@ -1,95 +1,124 @@
 #!/usr/bin/env node
-
 /**
- * Verifies `roam/bridge/` — the fork-owned macOS helper set — is complete and honest.
+ * Verifies `roam/bridge/` — the fork-owned helper set — is complete and honest.
  *
  * Fails when: the manifest is missing or malformed, an artifact is absent or has
- * drifted from its recorded SHA-256, an artifact is not the architecture it claims
- * to be, the manifest's protocol disagrees with `roam/repair.ts`, or the fork set
- * disagrees with the `roam/prebuilt/` build it was mirrored from.
+ * drifted from its recorded SHA-256 or size, an artifact is not the binary format it
+ * claims to be, a platform's recorded protocol disagrees with the backend that
+ * speaks it, or the install resolvers do not actually prefer the fork set.
+ *
+ * The set spans two platforms that are not interchangeable — per-arch Mach-O
+ * `bridge` binaries for macOS and one x64 PE `windows-bridge.exe` — so every check
+ * walks `bridgeArtifacts()` instead of assuming a macOS template, and protocols are
+ * recorded per platform.
+ *
+ * Architecture comes from the Mach-O/PE header rather than `file(1)`, because this
+ * check has to be runnable on Windows, where that command is not installed.
  */
 
-import fs from "node:fs";
-import { execFileSync } from "node:child_process";
+import fs from "node:fs/promises";
 
-import { ROAM_PACKAGE_NAME } from "../roam/identity.mjs";
-import { bridgeSourcePathForArch } from "./setup-helper.mjs";
+import { ROAM_LOG_PREFIX } from "../roam/identity.mjs";
 import {
 	ARCHES,
 	PLATFORM,
-	helperProtocolVersion,
+	bridgeArtifacts,
+	executableFormatOf,
+	platformProtocolVersion,
 	readRoamBridgeManifest,
 	roamBridgePathForArch,
+	roamBridgeWindowsPath,
 	sha256File,
-	forkPrebuiltBridgePathForArch,
 } from "./lib/roam-bridge.mjs";
+import { bridgeSourcePathForArch, windowsBridgeSource } from "./setup-helper.mjs";
 
-const failures = [];
+const manifest = await readRoamBridgeManifest();
+const expected = bridgeArtifacts();
+const recorded = new Map((manifest.artifacts ?? []).map((artifact) => [artifact.path, artifact]));
+const problems = [];
 
-function expect(condition, message) {
-	if (!condition) failures.push(message);
-}
-
-const requiredProtocol = await helperProtocolVersion();
-let manifest;
-try {
-	manifest = await readRoamBridgeManifest();
-} catch {
-	failures.push("roam/bridge/manifest.json is missing; run npm run bridge:refresh");
-}
-
-if (manifest) {
-	expect(manifest.protocolVersion === requiredProtocol, `manifest protocol ${manifest.protocolVersion} != required ${requiredProtocol}`);
-	expect(manifest.source === "roam/native/macos/bridge.swift", "manifest must name the Swift source it was built from");
-	expect(manifest.packageName === ROAM_PACKAGE_NAME, `manifest package ${manifest.packageName} != ${ROAM_PACKAGE_NAME}`);
-
-	const byArch = new Map((manifest.artifacts ?? []).map((artifact) => [artifact.arch, artifact]));
-	for (const arch of ARCHES) {
-		const artifact = byArch.get(arch);
-		expect(Boolean(artifact), `manifest is missing the ${arch} artifact`);
-		if (!artifact) continue;
-
-		const file = roamBridgePathForArch(arch);
-		expect(fs.existsSync(file), `${artifact.path} is missing; run npm run bridge:refresh`);
-		if (!fs.existsSync(file)) continue;
-
-		const bytes = fs.statSync(file).size;
-		expect(bytes === artifact.bytes, `${artifact.path} is ${bytes}B but the manifest records ${artifact.bytes}B`);
-		expect((await sha256File(file)) === artifact.sha256, `${artifact.path} does not match its manifest hash; run npm run bridge:refresh`);
-
-		const info = execFileSync("file", [file], { encoding: "utf8" });
-		const expectedArch = arch === "x64" ? "x86_64" : "arm64";
-		expect(info.includes(expectedArch), `${artifact.path} is not ${expectedArch}: ${info.trim()}`);
+// The manifest must describe exactly this set. An artifact missing from it is a
+// shipped binary nobody can trace; an entry with no file is a deleted build that
+// every later check would still swear was installed.
+for (const artifact of expected) {
+	const entry = recorded.get(artifact.path);
+	if (!entry) {
+		problems.push(`${artifact.path}: not recorded in the manifest`);
+		continue;
 	}
-
-	const extra = [...byArch.keys()].filter((arch) => !ARCHES.includes(arch));
-	expect(extra.length === 0, `manifest lists unsupported architectures: ${extra.join(", ")}`);
-
-	// Wiring: installs must resolve the fork set, not the upstream prebuilt one.
-	for (const arch of ARCHES) {
-		expect(
-			bridgeSourcePathForArch(arch) === roamBridgePathForArch(arch),
-			`helper installation for ${arch} resolves ${bridgeSourcePathForArch(arch)} instead of roam/bridge`,
-		);
+	if (entry.platform !== artifact.platform || entry.arch !== artifact.arch) {
+		problems.push(`${artifact.path}: manifest says ${entry.platform}/${entry.arch}, the bridge set defines ${artifact.platform}/${artifact.arch}`);
 	}
-
-	// Drift against the fork build: the shipped set only stays honest if it is the
-	// binary this checkout's sources produce.
-	for (const arch of ARCHES) {
-		const built = forkPrebuiltBridgePathForArch(arch);
-		const artifact = byArch.get(arch);
-		if (!artifact || !fs.existsSync(built)) continue;
-		expect(
-			(await sha256File(built)) === artifact.sha256,
-			`roam/prebuilt/${PLATFORM}/${arch}/bridge has moved ahead of roam/bridge; run npm run bridge:refresh`,
-		);
+	const stat = await statOrNull(artifact.bridge);
+	if (!stat) {
+		problems.push(`${artifact.path}: recorded in the manifest but missing from disk`);
+		continue;
+	}
+	if (stat.size !== entry.bytes) {
+		problems.push(`${artifact.path}: manifest records ${entry.bytes} bytes, the file is ${stat.size}`);
+	}
+	const sha256 = await sha256File(artifact.bridge);
+	if (sha256 !== entry.sha256) {
+		problems.push(`${artifact.path}: hash ${sha256} does not match the manifest (${entry.sha256})`);
+	}
+	const format = await executableFormatOf(artifact.bridge);
+	if (format !== artifact.format) {
+		problems.push(`${artifact.path}: expected ${artifact.format}, found ${format}`);
+	}
+}
+for (const path of recorded.keys()) {
+	if (!expected.some((artifact) => artifact.path === path)) {
+		problems.push(`${path}: recorded in the manifest but not part of the bridge set`);
 	}
 }
 
-if (failures.length) {
-	console.error("Bridge set check failed:\n");
-	for (const failure of failures) console.error(`- ${failure}`);
+// A manifest that drifted from the code that speaks the protocol is caught here rather
+// than at the first tool call, where the backend can only report a mismatch.
+for (const platform of new Set(expected.map((artifact) => artifact.platform))) {
+	const required = await platformProtocolVersion(platform);
+	const platformEntry = manifest.platforms?.[platform];
+	if (platformEntry?.protocolVersion !== required) {
+		problems.push(`${platform}: manifest records protocol ${platformEntry?.protocolVersion ?? "nothing"}, the fork backend requires ${required}`);
+	}
+}
+
+// Installation must resolve the fork set, or the set is decoration and an upstream
+// sync silently wins.
+for (const arch of ARCHES) {
+	const resolved = bridgeSourcePathForArch(arch);
+	if (resolved !== roamBridgePathForArch(arch)) {
+		problems.push(`macos/${arch}: install resolves ${resolved}, not the fork bridge set`);
+	}
+}
+const windowsSource = windowsBridgeSource();
+if (windowsSource?.origin !== "fork-bridge") {
+	problems.push(
+		`windows: install resolves ${windowsSource ? `${windowsSource.origin} (${windowsSource.path})` : "nothing"}, `
+			+ `not the fork bridge set (${roamBridgeWindowsPath()})`,
+	);
+}
+
+if (problems.length > 0) {
+	console.error(`${ROAM_LOG_PREFIX} the fork bridge set is not sound:`);
+	for (const problem of problems) console.error(`  - ${problem}`);
+	console.error("Restore the committed binaries, or rebuild and refresh: npm run bridge:refresh");
 	process.exit(1);
 }
 
-console.log(`Checked ${PLATFORM} bridge set (protocol ${requiredProtocol}): ${ARCHES.join(", ")}`);
+for (const artifact of expected) {
+	const entry = recorded.get(artifact.path);
+	console.log(`${artifact.path}: ${entry.bytes} bytes, ${artifact.format}, sha256 ${entry.sha256.slice(0, 12)}…`);
+}
+for (const [platform, platformEntry] of Object.entries(manifest.platforms ?? {})) {
+	console.log(`${platform}: protocol ${platformEntry.protocolVersion}, source ${platformEntry.source}`);
+}
+console.log(`installs resolve the fork set for ${[...ARCHES.map((arch) => `${PLATFORM}/${arch}`), "windows"].join(", ")}`);
+
+async function statOrNull(file) {
+	try {
+		return await fs.stat(file);
+	} catch (error) {
+		if (error.code === "ENOENT") return null;
+		throw error;
+	}
+}

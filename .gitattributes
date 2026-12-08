@@ -3,3 +3,10 @@
 # core.autocrlf=true a plain checkout would rewrite these to CRLF, so pin LF here.
 .husky/* text eol=lf
 *.sh text eol=lf
+
+# Helper binaries are bytes, never text. A checkout with aggressive eol
+# normalization could otherwise rewrite them, and an artifact whose SHA-256 no
+# longer matches roam/bridge/manifest.json is reported as a stale helper.
+roam/bridge/** -text -diff
+roam/prebuilt/** -text -diff
+prebuilt/** -text -diff

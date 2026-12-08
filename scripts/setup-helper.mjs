@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveMacosHelperAppPath } from "../roam/helper-path.mjs";
 import { macosPrebuiltPath, macosSourcePaths } from "../roam/native-sources.mjs";
-import { roamBridgePathForArch } from "./lib/roam-bridge.mjs";
+import { forkPrebuiltWindowsPath, roamBridgePathForArch, roamBridgeWindowsPath, upstreamPrebuiltWindowsPath } from "./lib/roam-bridge.mjs";
 import {
 	ROAM_APP_BUNDLE_NAME,
 	ROAM_APP_NAME,
@@ -72,6 +72,28 @@ export function bridgeSourcePathForArch(arch) {
 	const forkBridge = roamBridgePathForArch(arch);
 	if (existsSync(forkBridge)) return forkBridge;
 	return macosPrebuiltPath(rootDir, arch);
+}
+
+/**
+ * The Windows helper the fork ships, in preference order.
+ *
+ * `roam/bridge` first for the same reason as macOS: an upstream prebuilt sync must
+ * not silently reinstate a binary the fork cannot trace to a recorded hash. The
+ * upstream prebuilt stays third rather than dropped, because it is what an npm
+ * install of the published package contains and refusing it would break those
+ * installs outright — but installing from it is reported, not passed off as the fork
+ * build. Cargo is last: Roam spawns this script with an environment that frequently
+ * has no cargo on PATH, so a source build cannot be the only thing available.
+ */
+export function windowsBridgeSource() {
+	for (const [origin, candidate] of [
+		["fork-bridge", roamBridgeWindowsPath()],
+		["fork-prebuilt", forkPrebuiltWindowsPath()],
+		["upstream-prebuilt", upstreamPrebuiltWindowsPath()],
+	]) {
+		if (existsSync(candidate)) return { origin, path: candidate };
+	}
+	return null;
 }
 
 function prebuiltAppPathForArch(arch) {
@@ -488,11 +510,14 @@ function windowsBinaryPath() {
 }
 
 async function setupWindowsHelper() {
-	const prebuiltPath = path.join(rootDir, "prebuilt", "windows", "windows-bridge.exe");
-	if (await exists(prebuiltPath)) {
-		const { changed } = await copyIfChanged(prebuiltPath, windowsHelperDestPath);
+	const source = windowsBridgeSource();
+	if (source) {
+		if (source.origin === "upstream-prebuilt") {
+			console.log(`${ROAM_LOG_PREFIX} installing the upstream Windows prebuilt at ${source.path}; no fork build is present in roam/bridge, so this helper is not traceable to fork sources. Run 'node scripts/build-native.mjs --platform windows' to change that.`);
+		}
+		const { changed } = await copyIfChanged(source.path, windowsHelperDestPath);
 		console.log(changed
-			? `${ROAM_LOG_PREFIX} installed Windows helper from prebuilt to ${windowsHelperDestPath}`
+			? `${ROAM_LOG_PREFIX} installed Windows helper from ${source.origin} to ${windowsHelperDestPath}`
 			: `${ROAM_LOG_PREFIX} Windows helper already up to date at ${windowsHelperDestPath}`);
 		return;
 	}
@@ -510,7 +535,7 @@ async function setupWindowsHelper() {
 	}
 
 	throw new Error(
-		`No Windows prebuilt helper found at ${prebuiltPath}. ` +
+		`No Windows prebuilt helper found at ${upstreamPrebuiltWindowsPath()} (nor in roam/bridge or roam/prebuilt). ` +
 			"Run 'node scripts/build-native.mjs --platform windows' to build, or set PI_COMPUTER_USE_ALLOW_BUILD=1 to build at install time.",
 	);
 }

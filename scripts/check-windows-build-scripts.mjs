@@ -21,6 +21,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ROAM_APP_BUNDLE_NAME, ROAM_APP_NAME } from "../roam/identity.mjs";
+import {
+	forkPrebuiltWindowsPath,
+	roamBridgeWindowsPath,
+	upstreamPrebuiltWindowsPath,
+	windowsCargoTargetPath,
+} from "./lib/roam-bridge.mjs";
+import { windowsBridgeSource } from "./setup-helper.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -152,11 +159,43 @@ tap(
   "windowsBinaryPath exePath points to windows-bridge.exe in release dir",
 );
 
+// The fork bridge set is what a checkout ships, and these locations come from
+// scripts/lib/roam-bridge.mjs so a rename there fails here instead of quietly
+// reinstalling an upstream binary nobody can trace.
 tap(
-  path.join(ROOT, "prebuilt", "windows", "windows-bridge.exe"),
-  path.join(ROOT, "prebuilt", "windows", "windows-bridge.exe"),
-  "prebuilt stored under prebuilt/windows/windows-bridge.exe",
+  roamBridgeWindowsPath(),
+  path.join(ROOT, "roam", "bridge", "windows", "windows-bridge.exe"),
+  "the fork ships windows/windows-bridge.exe under roam/bridge",
 );
+tap(
+  forkPrebuiltWindowsPath(),
+  path.join(ROOT, "roam", "prebuilt", "windows", "windows-bridge.exe"),
+  "build:windows writes its output under roam/prebuilt/windows",
+);
+tap(
+  upstreamPrebuiltWindowsPath(),
+  path.join(ROOT, "prebuilt", "windows", "windows-bridge.exe"),
+  "upstream prebuilt/windows stays resolvable but is not the default output",
+);
+tap(
+  windowsCargoTargetPath(),
+  EXE_CANDIDATE,
+  "the lib names the same cargo output the build script reads",
+);
+
+const committedBridge = fs.existsSync(roamBridgeWindowsPath());
+const resolvedSource = windowsBridgeSource();
+tap(
+  resolvedSource !== null,
+  [roamBridgeWindowsPath(), forkPrebuiltWindowsPath(), upstreamPrebuiltWindowsPath()].some((candidate) => fs.existsSync(candidate)),
+  "the resolver finds a Windows helper exactly when one exists on disk",
+);
+if (committedBridge) {
+  tap(resolvedSource.origin, "fork-bridge", "the committed fork bridge set outranks both prebuilt locations");
+  tap(resolvedSource.path, roamBridgeWindowsPath(), "...and resolves to the byte-hashed bridge artifact");
+} else {
+  tap(resolvedSource === null || resolvedSource.origin !== "fork-bridge", true, "without a fork build the resolver does not claim one");
+}
 
 // ---------------------------------------------------------------------------
 // 2. CLI routing – build-native.mjs
@@ -222,9 +261,10 @@ console.log(`\n${LABEL} build-native.mjs --platform darwin`);
 console.log(`\n${LABEL} setup-helper.mjs --platform windows (prebuilt handling)`);
 
 {
-  const prebuiltExists = fs.existsSync(path.join(ROOT, "prebuilt", "windows", "windows-bridge.exe"));
+  // Any of the three locations is installable; the fork set is the one that must win.
+  const helperAvailable = [roamBridgeWindowsPath(), forkPrebuiltWindowsPath(), upstreamPrebuiltWindowsPath()].some((candidate) => fs.existsSync(candidate));
   const result = await runScript("setup-helper.mjs", ["--platform", "windows"]);
-  if (prebuiltExists) {
+  if (helperAvailable) {
     // When the prebuilt exists, setup may succeed, or fail gracefully with EPERM if the
     // destination helper is locked by a running process.
     const isOk = result.code === 0 || result.stderr.includes("EPERM");

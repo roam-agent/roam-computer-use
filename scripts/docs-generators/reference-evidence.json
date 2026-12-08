@@ -24,7 +24,7 @@
       "outputPath": "docs/content/docs/reference/platforms/macos/accessibility.mdx",
       "title": "Accessibility and AX",
       "description": "macOS Accessibility trust, root discovery, AX extraction, semantic operations, and limits reference.",
-      "sourcePath": "native/macos/bridge.swift",
+      "sourcePath": "roam/native/macos/bridge.swift",
       "requiredSymbols": ["AXIsProcessTrustedWithOptions", "AXUIElementCreateApplication", "AXUIElementPerformAction"],
       "requiredCitations": [
         "https://developer.apple.com/documentation/applicationservices/1460720-axisprocesstrusted",
@@ -37,7 +37,7 @@
       "outputPath": "docs/content/docs/reference/platforms/macos/capture.mdx",
       "title": "Capture and OCR",
       "description": "Screen Recording, Core Graphics pairing, ScreenCaptureKit, fallback capture, and Vision OCR reference.",
-      "sourcePath": "native/macos/bridge.swift",
+      "sourcePath": "roam/native/macos/bridge.swift",
       "requiredSymbols": ["CGPreflightScreenCaptureAccess", "SCScreenshotManager.captureImage", "VNRecognizeTextRequest"],
       "requiredCitations": [
         "https://developer.apple.com/documentation/coregraphics/cgpreflightscreencaptureaccess",
@@ -50,7 +50,7 @@
       "outputPath": "docs/content/docs/reference/platforms/macos/actions.mdx",
       "title": "Actions and input delivery",
       "description": "AX delivery, synthesized event, foreground fallback, strict headless, and outcome evidence reference.",
-      "sourcePath": "native/macos/bridge.swift",
+      "sourcePath": "roam/native/macos/bridge.swift",
       "requiredSymbols": ["postToPid", "cghidEventTap", "ax_only", "AgentCursor"],
       "requiredCitations": [
         "https://developer.apple.com/documentation/coregraphics/cgevent/posttopid",
@@ -62,7 +62,7 @@
       "outputPath": "docs/content/docs/reference/platforms/macos/root-targeting.mdx",
       "title": "Root targeting",
       "description": "macOS root target shape, unpaired roots, capture, modality, post-action outcomes, and ref lifecycle.",
-      "sourcePath": "native/macos/bridge.swift",
+      "sourcePath": "roam/native/macos/bridge.swift",
       "requiredSymbols": ["root_not_capturable", "classifyModal", "AXModal", "refStore"]
     },
     {
@@ -70,7 +70,7 @@
       "outputPath": "docs/content/docs/reference/platforms/macos/implementation.mdx",
       "title": "macOS implementation reference",
       "description": "Source-backed macOS requirements, APIs, permissions, capture, actions, and current limits.",
-      "sourcePath": "native/macos/bridge.swift",
+      "sourcePath": "roam/native/macos/bridge.swift",
       "requiredSymbols": ["CGWindowListCopyWindowInfo", "SCScreenshotManager.captureImage", "AXUIElementSetAttributeValue", "/usr/sbin/screencapture"],
       "requiredCitations": [
         "https://developer.apple.com/documentation/",

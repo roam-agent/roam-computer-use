@@ -31,7 +31,7 @@ const optional = [
 	"package/prebuilt/windows/windows-bridge.exe",
 	"package/prebuilt/linux/x64/linux-bridge",
 	"package/prebuilt/linux/arm64/linux-bridge",
-	`package/prebuilt/macos/universal/${ROAM_APP_BUNDLE_NAME}/Contents/MacOS/bridge`,
+	`package/roam/prebuilt/macos/universal/${ROAM_APP_BUNDLE_NAME}/Contents/MacOS/bridge`,
 ]
 	.map((entry) => ({
 		packaged: entry,

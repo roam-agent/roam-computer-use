@@ -1,10 +1,11 @@
 /**
  * The fork-owned set of macOS helper binaries shipped from `roam/bridge/`.
  *
- * Upstream tracks its own builds under `prebuilt/macos/<arch>/bridge`, which is
- * replaced wholesale whenever upstream ships a release. The fork keeps a second,
- * rename-consistent set under `roam/bridge/` so an upstream sync cannot silently
- * reinstate upstream artifacts, and so installs resolve a helper the fork owns.
+ * Fork builds land in `roam/prebuilt/macos/<arch>/bridge`, mirroring upstream's
+ * `prebuilt/` layout without touching it; upstream `prebuilt/macos` is upstream's
+ * own release output and is never installed from this checkout. The fork keeps a
+ * second, rename-consistent set under `roam/bridge/` so installs resolve a helper
+ * the fork owns and so a shipped binary can be traced to a recorded hash.
  *
  * `roam/bridge/manifest.json` records the protocol version and a SHA-256 per
  * artifact; `npm run test:bridge-set` fails if an artifact drifts from its
@@ -17,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ROAM_BRIDGE_PLATFORM, ROAM_PACKAGE_NAME } from "../../roam/identity.mjs";
+import { macosPrebuiltPath } from "../../roam/native-sources.mjs";
 
 export const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const ROAM_BRIDGE_DIR = path.join(rootDir, "roam", "bridge");
@@ -30,9 +32,9 @@ export function roamBridgePathForArch(arch) {
 	return path.join(ROAM_BRIDGE_DIR, PLATFORM, arch, "bridge");
 }
 
-/** Where upstream ships a helper binary for `arch`. */
-export function upstreamBridgePathForArch(arch) {
-	return path.join(rootDir, "prebuilt", PLATFORM, arch, "bridge");
+/** Where a fork build writes a helper binary for `arch`. */
+export function forkPrebuiltBridgePathForArch(arch) {
+	return macosPrebuiltPath(rootDir, arch);
 }
 
 /**
@@ -53,10 +55,10 @@ export async function sha256File(file) {
 }
 
 /**
- * Copy each architecture's fresh build from `prebuilt/` into `roam/bridge/` and
- * rewrite the manifest. Returns the manifest that was written.
+ * Copy each architecture's fresh build from `roam/prebuilt/` into `roam/bridge/`
+ * and rewrite the manifest. Returns the manifest that was written.
  */
-export async function refreshRoamBridgeSet({ arches = ARCHES, source = "prebuilt" } = {}) {
+export async function refreshRoamBridgeSet({ arches = ARCHES, source = "fork-prebuilt" } = {}) {
 	const protocolVersion = await helperProtocolVersion();
 	let previous = [];
 	try {
@@ -67,7 +69,7 @@ export async function refreshRoamBridgeSet({ arches = ARCHES, source = "prebuilt
 	const artifacts = previous.filter((artifact) => !arches.includes(artifact.arch));
 
 	for (const arch of arches) {
-		const from = source === "prebuilt" ? upstreamBridgePathForArch(arch) : source[arch];
+		const from = source === "fork-prebuilt" ? forkPrebuiltBridgePathForArch(arch) : source[arch];
 		const to = roamBridgePathForArch(arch);
 		await fs.mkdir(path.dirname(to), { recursive: true });
 		await fs.copyFile(from, to);
@@ -85,7 +87,7 @@ export async function refreshRoamBridgeSet({ arches = ARCHES, source = "prebuilt
 	const manifest = {
 		generatedBy: "scripts/refresh-roam-bridge.mjs",
 		packageName: ROAM_PACKAGE_NAME,
-		source: "native/macos/bridge.swift",
+		source: "roam/native/macos/bridge.swift",
 		protocolVersion,
 		artifacts,
 	};

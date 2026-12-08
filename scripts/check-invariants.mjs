@@ -4,24 +4,29 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { ROAM_APP_NAME, ROAM_LOCAL_SIGNING_COMMON_NAME, ROAM_SOCKET_DIR_NAME, ROAM_SOCKET_FILE_NAME } from "../roam/identity.mjs";
+import { macosSourcePath } from "../roam/native-sources.mjs";
 import { noteAfterAct, noteFromLook } from "../src/note.ts";
 import { countOutlineNodes, foldToBudget, graftScopedOutline, nodeByRef, parseLookResponse, renderInteractiveControls } from "../src/outline.ts";
 import { shouldPreferForegroundModalWindow } from "../src/root-selection.ts";
 
 const root = path.resolve(new URL("..", import.meta.url).pathname);
-const swift = fs.readFileSync(path.join(root, "native/macos/bridge.swift"), "utf8");
+const swift = fs.readFileSync(macosSourcePath(root, "bridge.swift"), "utf8");
 const agentCursorSwift = fs.readFileSync(path.join(root, "native/macos/agent_cursor.swift"), "utf8");
-const activityGlowSwift = fs.readFileSync(path.join(root, "native/macos/activity_glow.swift"), "utf8");
+const activityGlowSwift = fs.readFileSync(macosSourcePath(root, "activity_glow.swift"), "utf8");
 const extensionTs = fs.readFileSync(path.join(root, "extensions/computer-use.ts"), "utf8");
-const macosHelperTs = fs.readFileSync(path.join(root, "src/platform/macos/helper.ts"), "utf8");
+const macosHelperTs = fs.readFileSync(path.join(root, "roam/src/platform/macos/helper.ts"), "utf8");
 const ts = fs.readFileSync(path.join(root, "src/bridge.ts"), "utf8");
 const noteTs = fs.readFileSync(path.join(root, "src/note.ts"), "utf8");
 const configTs = fs.readFileSync(path.join(root, "src/config.ts"), "utf8");
 const setupHelper = fs.readFileSync(path.join(root, "scripts/setup-helper.mjs"), "utf8");
 const macosHelperPath = fs.readFileSync(path.join(root, "roam/helper-path.mjs"), "utf8");
-const srcFiles = fs.readdirSync(path.join(root, "src"), { recursive: true })
-	.filter((file) => typeof file === "string" && file.endsWith(".ts"))
-	.map((file) => [file, fs.readFileSync(path.join(root, "src", file), "utf8")]);
+// Upstream code plus the fork overlay, which mirrors the tree under roam/.
+function tsSources(base) {
+	return fs.readdirSync(path.join(root, base), { recursive: true })
+		.filter((file) => typeof file === "string" && file.endsWith(".ts"))
+		.map((file) => [`${base}/${file}`, fs.readFileSync(path.join(root, base, file), "utf8")]);
+}
+const srcFiles = [...tsSources("src"), ...tsSources("roam/src")];
 const results = [];
 
 function check(name, fn) {
@@ -101,7 +106,7 @@ check("INV-8 deleted architecture-v1 identifiers absent", () => {
 	}
 	const deletedNativeIdentifiers = ["visionTargets", "axSnapshotTree", "reacquireAxTarget"];
 	for (const identifier of deletedNativeIdentifiers) {
-		assert(!swift.includes(identifier), `${identifier} appears in native/macos/bridge.swift`);
+		assert(!swift.includes(identifier), `${identifier} appears in roam/native/macos/bridge.swift`);
 	}
 });
 
@@ -195,7 +200,7 @@ check("INV-11a compact observe view", () => {
 });
 
 check("INV-12 parallel native transports", () => {
-	const swift = fs.readFileSync(path.join(root, "native/macos/bridge.swift"), "utf8");
+	const swift = fs.readFileSync(macosSourcePath(root, "bridge.swift"), "utf8");
 	const windows = fs.readFileSync(path.join(root, "native/windows/bridge-rs/src/main.rs"), "utf8");
 	assert(swift.includes("Thread.detachNewThread") && swift.includes("physicalInputLock"), "macOS helper is not concurrent with protected physical input");
 	assert(swift.includes("flock(lockFile, LOCK_EX | LOCK_NB)"), "macOS helper daemon is not singleton-safe");
@@ -203,7 +208,7 @@ check("INV-12 parallel native transports", () => {
 });
 
 check("INV-14 native batches settle once", () => {
-	const swift = fs.readFileSync(path.join(root, "native/macos/bridge.swift"), "utf8");
+	const swift = fs.readFileSync(macosSourcePath(root, "bridge.swift"), "utf8");
 	const windows = fs.readFileSync(path.join(root, "native/windows/bridge-rs/src/main.rs"), "utf8");
 	assert(ts.includes("currentPlatformBackend.actBatch") && ts.includes("dispatchUiTransaction"), "bridge does not route batches through the native transaction seam");
 	assert(swift.includes('case "actBatch"') && swift.includes("deferRootDelta"), "macOS helper does not defer per-step root deltas");
@@ -214,7 +219,7 @@ check("INV-14 native batches settle once", () => {
 check("INV-15 semantic action postconditions", () => {
 	const extension = fs.readFileSync(path.join(root, "extensions/computer-use.ts"), "utf8");
 	const actions = fs.readFileSync(path.join(root, "src/actions.ts"), "utf8");
-	const swift = fs.readFileSync(path.join(root, "native/macos/bridge.swift"), "utf8");
+	const swift = fs.readFileSync(macosSourcePath(root, "bridge.swift"), "utf8");
 	assert(extension.includes("expect: Type.Optional") && extension.includes("timeoutMs"), "act_ui does not expose a semantic postcondition");
 	assert(ts.includes('code: "postcondition_failed"') && ts.includes('status: "verified" | "preexisting" | "failed"'), "postcondition failure is not represented honestly");
 	assert(ts.includes("outcomeAfterCheck") && actions.includes('check === "verified"') && actions.includes('return "worked"'), "newly verified expectations do not determine the request outcome");

@@ -3,13 +3,18 @@
 //
 // Same contract as the gate in the pi repo: upstream-owned code stays pristine so
 // upstream syncs never conflict, and every deliberate deviation lives in the
-// fork's own folder. Here that folder is `roam/` — the overlay that owns the
-// redirection wiring and the helper defect fixing.
+// fork's own folder. Here that folder is `roam/`, which mirrors the repo tree: an
+// override of `src/platform/macos/helper.ts` lives at `roam/src/platform/macos/helper.ts`,
+// and the upstream file is gone — its importers point at the mirrored module, since
+// a file at both paths would be two distinct modules with one name.
 //
-// Two rules:
-//   1. A staged path must be fork-owned (a declared prefix or path below).
+// Three rules:
+//   1. A staged path must be fork-owned (a declared prefix or path below), or be
+//      the deletion of a module the overlay has taken over.
 //   2. A staged file that imports the overlay must be a declared seam, so a new
 //      override cannot sneak into upstream `src/` without being reviewed here.
+//   3. A declared seam must not also exist under `roam/`: the mirrored path is the
+//      module, so the upstream file cannot shadow it with a second definition.
 //
 // Merge commits don't run pre-commit, so "chore: sync with upstream/main" merges
 // stay possible; this gate covers everyday commits, cherry-picks, and amends.
@@ -25,7 +30,6 @@ const FORK_PREFIXES = [
 	"roam/", // the overlay itself: redirection wiring + defect fixing
 	"scripts/", // fork tooling: this gate, helper setup, docs generators
 	".husky/", // hook wiring for this gate
-	"prebuilt/macos/", // helper binaries the fork rebuilds when the protocol bumps
 	"docs/content/docs/reference/", // generated from source, must track moved files
 	".github/workflows/", // fork-only CI
 ];
@@ -44,15 +48,40 @@ const FORK_PATHS = new Set([
 
 /**
  * Declared seams: upstream files the overlay is allowed to reach into.
- * Each one must stay a thin delegation — the policy lives in `roam/`.
+ * Each one keeps its upstream role and delegates the overridden part to `roam/`.
  */
 const SEAM_PATHS = new Set([
-	// Owns socket transport and command framing; delegates install/protocol repair to roam/repair.ts.
-	"src/platform/macos/helper.ts",
+	// macOS platform files that consume the fork-owned helper module.
+	"src/platform/macos/backend.ts",
+	"src/platform/macos/browser.ts",
+	"src/platform/macos/permissions.ts",
+	// Windows platform file that consumes the fork-owned helper module.
+	"src/platform/windows/backend.ts",
 	// Owns the public tool/command surface; imports the SDK through src/extension/index.ts so an
 	// installed copy loads under Roam's resolver instead of a direct peer import.
 	"extensions/computer-use.ts",
 ]);
+
+/**
+ * Rule 3: a seam must not shadow a mirrored fork module. `roam/` mirrors the tree,
+ * so `roam/<same path>` *is* the module; a copy at both paths would be two modules
+ * with one name and imports would silently disagree about which one is live.
+ */
+function shadowedModules(files) {
+	const violations = [];
+	for (const file of files) {
+		if (!SEAM_PATHS.has(file)) continue;
+		const forkTwin = path.resolve("roam", file);
+		if (forkTwin === path.resolve(file)) continue;
+		try {
+			readFileSync(forkTwin);
+		} catch {
+			continue; // no mirror: the seam delegates rather than duplicates
+		}
+		violations.push(file);
+	}
+	return violations;
+}
 
 const OVERLAY_IMPORT_PATTERN = /\bfrom\s*["'][^"']*\broam\//;
 
@@ -63,6 +92,25 @@ function stagedFiles() {
 		process.exit(2);
 	}
 	return result.stdout.split("\n").filter(Boolean);
+}
+
+/**
+ * A deleted upstream file whose mirrored fork module exists: the overlay moved the
+ * module into `roam/`, so removing the upstream copy is the point, not a violation.
+ */
+function isMovedIntoOverlay(file) {
+	try {
+		readFileSync(path.resolve(file));
+		return false; // still on disk: not a move
+	} catch {
+		// deleted in this commit
+	}
+	try {
+		readFileSync(path.resolve("roam", file));
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function isForkOwned(file) {
@@ -96,10 +144,11 @@ function main() {
 		if (merging) process.exit(0);
 	}
 
-	const offScope = files.filter((file) => !isForkOwned(file));
+	const offScope = files.filter((file) => !isForkOwned(file) && !isMovedIntoOverlay(file));
 	const undeclaredSeams = undeclaredSeamImports(files);
+	const shadowedSeams = shadowedModules(files);
 
-	if (offScope.length === 0 && undeclaredSeams.length === 0) process.exit(0);
+	if (offScope.length === 0 && undeclaredSeams.length === 0 && shadowedSeams.length === 0) process.exit(0);
 
 	if (offScope.length > 0) {
 		console.error("check-fork-scope: fork commits may only touch the fork's own paths:");
@@ -118,6 +167,15 @@ function main() {
 		for (const file of SEAM_PATHS) console.error(`  ${file}`);
 		console.error("");
 		console.error("Keep upstream files delegating and put the override logic in roam/.");
+	}
+
+	if (shadowedSeams.length > 0) {
+		console.error("check-fork-scope: these seams also exist under roam/, so two modules would shadow each other:");
+		for (const file of shadowedSeams) console.error(`  ${file} + roam/${file}`);
+		console.error("");
+		console.error(`Delete ${shadowedSeams[0]} and point its importers at the mirrored module:`);
+		console.error('  import { … } from "../../../roam/<same path as the deleted file>";');
+		console.error("");
 	}
 
 	console.error("Upstream syncs stay exempt: git does not run pre-commit on merge commits.");

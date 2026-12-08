@@ -46,9 +46,9 @@ const macosDocPath = resolve(docsRoot, "reference/platforms/macos/implementation
 if (existsSync(macosDocPath)) {
 	const macosDoc = readFileSync(macosDocPath, "utf8");
 	const macosSource = [
-		"native/macos/bridge.swift",
+		"roam/native/macos/bridge.swift",
 		"native/macos/agent_cursor.swift",
-		"src/platform/macos/helper.ts",
+		"roam/src/platform/macos/helper.ts",
 		"roam/redirect.ts",
 		"roam/repair.ts",
 		"scripts/setup-helper.mjs",

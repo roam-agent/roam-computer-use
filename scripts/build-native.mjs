@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { macosPrebuiltPath, macosSourcePaths as macosSourcePathsFor } from "../roam/native-sources.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -9,12 +10,7 @@ import { ROAM_APP_NAME, ROAM_BUNDLE_ID } from "../roam/identity.mjs";
 import { refreshRoamBridgeSet } from "./lib/roam-bridge.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const macosSourcePaths = [
-	"activity_glow.swift",
-	"agent_cursor.swift",
-	"agent_cursor_motion.swift",
-	"bridge.swift",
-].map((file) => path.join(rootDir, "native", "macos", file));
+const macosSourcePaths = macosSourcePathsFor(rootDir);
 const windowsCrateDir = path.join(rootDir, "native", "windows", "bridge-rs");
 const linuxCrateDir = path.join(rootDir, "native", "linux", "bridge-rs");
 const linuxTargets = { x64: "x86_64-unknown-linux-gnu", arm64: "aarch64-unknown-linux-gnu" };
@@ -68,7 +64,7 @@ async function run(command, args) {
 }
 
 function defaultOutputPath(arch) {
-	return path.join(rootDir, "prebuilt", "macos", arch, "bridge");
+	return macosPrebuiltPath(rootDir, arch);
 }
 
 function moduleCachePath(arch) {

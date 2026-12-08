@@ -10,12 +10,14 @@ import {
 	ROAM_HELPER_BUNDLE_ID,
 	ROAM_HELPER_SETUP_TIMEOUT_MS,
 	ROAM_HELPER_SOCKET_PATH,
+	assertNotHostApplication,
 	createHelperRepair,
 	isExecutable,
+	resolveSetupRuntime,
 	usingRedirectedHelperSocket,
-} from "../../../roam/index.ts";
-import { toBoolean, toFiniteNumber, toOptionalString } from "../coerce.ts";
-import type { PlatformDiagnostics } from "../types.ts";
+} from "../../../index.ts";
+import { toBoolean, toFiniteNumber, toOptionalString } from "../../../../src/platform/coerce.ts";
+import type { PlatformDiagnostics } from "../../../../src/platform/types.ts";
 
 const COMMAND_TIMEOUT_MS = 15_000;
 
@@ -26,7 +28,7 @@ export const HELPER_APP_EXECUTABLE_PATH = ROAM_HELPER_APP_EXECUTABLE_PATH;
 export const HELPER_SOCKET_PATH = ROAM_HELPER_SOCKET_PATH;
 const usingExternalHelperSocket = usingRedirectedHelperSocket;
 
-const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const SETUP_HELPER_SCRIPT = path.join(PACKAGE_ROOT, "scripts", "setup-helper.mjs");
 
 export class HelperTransportError extends Error {
@@ -133,10 +135,13 @@ export class MacosHelperClient {
 	private readonly repair = createHelperRepair({
 		reinstall: async (signal) => {
 			// Re-enter Electron and Bun standalone hosts as their JavaScript runtimes.
-			await runProcess(process.execPath, [SETUP_HELPER_SCRIPT, "--runtime"], ROAM_HELPER_SETUP_TIMEOUT_MS, signal, {
+			// `resolveSetupRuntime` keeps that re-entry honest: for a host that is not
+			// provably a JS runtime host it uses a PATH runtime or fails closed, because
+			// launching the application that embeds Pi would take this session with it.
+			const runtime = resolveSetupRuntime();
+			await runProcess(runtime.command, [SETUP_HELPER_SCRIPT, "--runtime"], ROAM_HELPER_SETUP_TIMEOUT_MS, signal, {
 				...process.env,
-				ELECTRON_RUN_AS_NODE: "1",
-				BUN_BE_BUN: "1",
+				...runtime.env,
 			});
 			if (!(await isExecutable(ROAM_HELPER_APP_EXECUTABLE_PATH))) {
 				throw new Error(`Failed to install pi-computer-use helper app at ${ROAM_HELPER_APP_PATH}.`);
@@ -166,6 +171,8 @@ export class MacosHelperClient {
 		await mkdir(path.dirname(HELPER_SOCKET_PATH), { recursive: true });
 		// Open the resolved bundle directly so a legacy system-wide copy with the
 		// same bundle id cannot win LaunchServices resolution.
+		// Self-protection: never open the app that hosts this process (see `roam/host-guard.ts`).
+		assertNotHostApplication(HELPER_APP_PATH, process.execPath);
 		await runProcess("open", ["-n", "-g", HELPER_APP_PATH, "--args", "serve", "--socket", HELPER_SOCKET_PATH], COMMAND_TIMEOUT_MS, signal);
 	}
 

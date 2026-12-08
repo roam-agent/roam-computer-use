@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveMacosHelperAppPath } from "../roam/helper-path.mjs";
+import { macosPrebuiltPath, macosSourcePaths } from "../roam/native-sources.mjs";
 import { roamBridgePathForArch } from "./lib/roam-bridge.mjs";
 import {
 	ROAM_APP_BUNDLE_NAME,
@@ -31,8 +32,7 @@ const windowsCrateDir = path.join(rootDir, "native", "windows", "bridge-rs");
 const windowsHelperDestPath = process.env.PI_COMPUTER_USE_WINDOWS_HELPER_PATH || path.join(os.homedir(), ".pi", "agent", "helpers", "pi-computer-use", "windows-bridge.exe");
 const linuxCrateDir = path.join(rootDir, "native", "linux", "bridge-rs");
 const linuxHelperDestPath = process.env.PI_COMPUTER_USE_LINUX_HELPER_PATH || path.join(os.homedir(), ".pi", "agent", "helpers", "pi-computer-use", "linux-bridge");
-const helperSourcePaths = ["activity_glow.swift", "agent_cursor.swift", "agent_cursor_motion.swift", "bridge.swift"]
-	.map((file) => path.join(rootDir, "native", "macos", file));
+const helperSourcePaths = macosSourcePaths(rootDir);
 const packageJsonPath = path.join(rootDir, "package.json");
 const releaseRepo = ROAM_REPO_SLUG;
 // X.509 commonName is capped at 64 characters, so the identity names the app and
@@ -65,15 +65,17 @@ function normalizeArch(arch) {
 }
 
 // The fork ships its own set in roam/bridge so an upstream prebuilt sync cannot
-// silently reinstate upstream artifacts; prebuilt/ stays the fallback.
+// silently reinstate upstream artifacts; a fork build in roam/prebuilt is the
+// fallback. Upstream prebuilt/macos is upstream's own release output and is never
+// installed from this checkout.
 export function bridgeSourcePathForArch(arch) {
 	const forkBridge = roamBridgePathForArch(arch);
 	if (existsSync(forkBridge)) return forkBridge;
-	return path.join(rootDir, "prebuilt", "macos", arch, "bridge");
+	return macosPrebuiltPath(rootDir, arch);
 }
 
 function prebuiltAppPathForArch(arch) {
-	return path.join(rootDir, "prebuilt", "macos", arch, ROAM_APP_BUNDLE_NAME);
+	return path.join(path.dirname(macosPrebuiltPath(rootDir, arch)), ROAM_APP_BUNDLE_NAME);
 }
 
 const releaseAssetName = ROAM_RELEASE_ASSET;

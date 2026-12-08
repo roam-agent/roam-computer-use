@@ -6,11 +6,12 @@
  * packages layer over upstream: upstream `src/` stays boring, and every
  * deliberate override is reachable from here.
  *
- * Two concerns live here today:
+ * Concerns live here today:
  *  - `identity.ts` — the shipped identity: app bundle, bundle id, socket, signing
  *    identity, package and repository names. The only place these values exist.
  *  - `redirect.ts` — redirection wiring: which helper app/executable/socket.
  *  - `repair.ts`   — defect fixing: protocol/executable mismatch repair.
+ *  - `host-guard.ts` — self-protection: never launch or signal the app hosting Pi.
  */
 export {
 	ROAM_APP_BUNDLE_NAME,
@@ -48,4 +49,11 @@ export {
 	type RoamHelperDefectKind,
 	type RoamHelperRepairHost,
 } from "./repair.ts";
-export { resolveMacosHelperAppPath, type MacosHelperPathOptions } from "./helper-path.mjs";
+export { resolveMacosHelperAppPath, type MacosHelperPathOptions } from "./helper-path.mjs";export {
+	assertNotHostApplication,
+	hostAppBundle,
+	resolveSetupRuntime,
+	sameAppBundle,
+	type ScriptRuntime,
+	type ScriptRuntimeMode,
+} from "./host-guard.ts";

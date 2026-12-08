@@ -3,14 +3,16 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { macosSourcePath } from "../roam/native-sources.mjs";
 
 if (process.platform !== "darwin") {
 	console.log("macos native pure checks skipped (not macOS)");
 	process.exit(0);
 }
-const source = readFileSync(new URL("../native/macos/bridge.swift", import.meta.url), "utf8");
+const rootDir = new URL("..", import.meta.url).pathname;
+const source = readFileSync(macosSourcePath(rootDir, "bridge.swift"), "utf8");
 const match = source.match(/\/\/ BEGIN PURE[^\n]*\n([\s\S]*?)\/\/ END PURE/);
-if (!match) throw new Error("PURE region not found in bridge.swift");
+if (!match) throw new Error(`PURE region not found in ${path.relative(rootDir, macosSourcePath(rootDir, "bridge.swift"))}`);
 
 const main = `
 import Foundation
@@ -31,6 +33,24 @@ check(resolveCaptureTarget(windowId: 12, wantsImage: false) == .semanticOnly, "p
 check(resolveCaptureTarget(windowId: nil, wantsImage: false) == .semanticOnly, "unpaired semantic ok")
 check(resolveCaptureTarget(windowId: nil, wantsImage: true) == .notCapturable, "unpaired visual errors")
 check(resolveCaptureTarget(windowId: 0, wantsImage: true) == .notCapturable, "window 0 never captured")
+
+let identicalRoot: [String: Any] = [
+	"kind": "window",
+	"role": "AXWindow",
+	"title": "",
+	"framePoints": ["x": 0, "y": 0, "w": 200, "h": 120],
+]
+check(mergeRootSnapshot([]).isEmpty, "empty root list snapshots to an empty map")
+let duplicated = mergeRootSnapshot([identicalRoot, identicalRoot])
+check(duplicated.count == 2, "identical root identities do not trap on a duplicate key")
+check(duplicated[rootIdentity(identicalRoot)] != nil, "first duplicate keeps the stable identity key")
+check(mergeRootSnapshot([identicalRoot, identicalRoot, identicalRoot]).count == 3, "three identical roots all survive the merge")
+let distinct = mergeRootSnapshot([
+	["windowId": 7, "kind": "window"],
+	["windowId": 8, "kind": "window"],
+])
+check(distinct.count == 2, "distinct window ids stay distinct")
+check(distinct["window:7"] != nil && distinct["window:8"] != nil, "window identity keys are used for paired roots")
 
 if failures > 0 { exit(1) }
 print("macos native pure checks passed")

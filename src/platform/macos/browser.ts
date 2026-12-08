@@ -1,4 +1,4 @@
-import { runProcess } from "./helper.ts";
+import { runProcess } from "../../../roam/src/platform/macos/helper.ts";
 
 const BROWSER_WINDOW_OPEN_TIMEOUT_MS = 10_000;
 

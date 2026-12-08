@@ -6,7 +6,7 @@ const helperOverride = "/tmp/custom-windows-bridge.exe";
 process.env.PI_COMPUTER_USE_WINDOWS_HELPER_PATH = helperOverride;
 const [{ platformBackendForRuntime }, { WINDOWS_HELPER_PATH }] = await Promise.all([
 	import("../src/platform/index.ts"),
-	import("../src/platform/windows/helper.ts"),
+	import("../roam/src/platform/windows/helper.ts"),
 ]);
 
 assert.equal(WINDOWS_HELPER_PATH, helperOverride);

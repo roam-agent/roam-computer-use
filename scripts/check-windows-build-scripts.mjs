@@ -51,7 +51,7 @@ const WINDOWS_HELPER_DEST = path.join(
   HOMEDIR, ".pi", "agent", "helpers", "pi-computer-use", "windows-bridge.exe",
 );
 
-// Expected by src/platform/windows/helper.ts → WINDOWS_HELPER_PATH:
+// Expected by roam/src/platform/windows/helper.ts → WINDOWS_HELPER_PATH:
 const WINDOWS_HELPER_STABLE_PATH = path.join(
   HOMEDIR, ".pi", "agent", "helpers", "pi-computer-use", "windows-bridge.exe",
 );
@@ -143,7 +143,7 @@ console.log(`\n${LABEL} Path alignment`);
 tap(
   WINDOWS_HELPER_DEST,
   WINDOWS_HELPER_STABLE_PATH,
-  "setup-helper.mjs dest matches WINDOWS_HELPER_PATH in src/platform/windows/helper.ts",
+  "setup-helper.mjs dest matches WINDOWS_HELPER_PATH in roam/src/platform/windows/helper.ts",
 );
 
 tap(

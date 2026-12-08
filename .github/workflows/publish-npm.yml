@@ -265,10 +265,10 @@ jobs:
         run: |
           set -euo pipefail
           APP_NAME="${APP_BUNDLE%.app}"
-          APP="prebuilt/macos/universal/$APP_BUNDLE"
+          APP="roam/prebuilt/macos/universal/$APP_BUNDLE"
           rm -rf "$APP"
           mkdir -p "$APP/Contents/MacOS"
-          cp "prebuilt/macos/universal/bridge" "$APP/Contents/MacOS/bridge"
+          cp "roam/prebuilt/macos/universal/bridge" "$APP/Contents/MacOS/bridge"
           chmod 755 "$APP/Contents/MacOS/bridge"
           cat > "$APP/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -291,7 +291,7 @@ jobs:
           SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
         run: |
           set -euo pipefail
-          APP="prebuilt/macos/universal/$APP_BUNDLE"
+          APP="roam/prebuilt/macos/universal/$APP_BUNDLE"
           codesign --force --deep --timestamp --options runtime \
             --entitlements scripts/pi-computer-use.entitlements \
             --identifier "$BUNDLE_ID" \
@@ -310,7 +310,7 @@ jobs:
           APP_SPECIFIC_PASSWORD: ${{ secrets.APP_SPECIFIC_PASSWORD }}
         run: |
           set -euo pipefail
-          APP="prebuilt/macos/universal/$APP_BUNDLE"
+          APP="roam/prebuilt/macos/universal/$APP_BUNDLE"
           ZIP="notarize-helper.zip"
           /usr/bin/ditto -c -k --keepParent "$APP" "$ZIP"
           xcrun notarytool submit "$ZIP" \
@@ -325,7 +325,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          /usr/bin/ditto -c -k --keepParent "prebuilt/macos/universal/$APP_BUNDLE" "release-assets/$RELEASE_ASSET"
+          /usr/bin/ditto -c -k --keepParent "roam/prebuilt/macos/universal/$APP_BUNDLE" "release-assets/$RELEASE_ASSET"
           cd release-assets
           shasum -a 256 "$RELEASE_ASSET" > SHA256SUMS
 
@@ -599,10 +599,10 @@ jobs:
       - name: Assemble npm package
         run: |
           set -euo pipefail
-          mkdir -p prebuilt/macos/universal prebuilt/linux/x64 prebuilt/linux/arm64
-          rm -rf "prebuilt/macos/universal/$APP_BUNDLE"
-          /usr/bin/ditto -x -k "release-assets/$RELEASE_ASSET" prebuilt/macos/universal
-          codesign --verify --strict "prebuilt/macos/universal/$APP_BUNDLE"
+          mkdir -p roam/prebuilt/macos/universal prebuilt/linux/x64 prebuilt/linux/arm64
+          rm -rf "roam/prebuilt/macos/universal/$APP_BUNDLE"
+          /usr/bin/ditto -x -k "release-assets/$RELEASE_ASSET" roam/prebuilt/macos/universal
+          codesign --verify --strict "roam/prebuilt/macos/universal/$APP_BUNDLE"
           test -f prebuilt/windows/windows-bridge.exe
           cp release-linux/linux-bridge-x64 prebuilt/linux/x64/linux-bridge
           cp release-linux/linux-bridge-arm64 prebuilt/linux/arm64/linux-bridge

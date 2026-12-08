@@ -30,6 +30,11 @@
 # authentication path.
 # RELEASE_PUSH_TOKEN is an optional PAT for a protected default branch that rejects
 # GITHUB_TOKEN pushes.
+#
+# The run ends with an ntfy notification (NTFY_TOPIC repository secret, optional
+# NTFY_SERVER repository variable, default https://ntfy.sh), so a publish — and a
+# failure before it — reaches the same channel `publish-npm.yml` reports to. A run
+# that decided to skip (release commit already published) notifies only on failure.
 
 name: Publish to npm
 
@@ -312,3 +317,81 @@ jobs:
             sleep "$wait"
           done
           echo "::warning::${PACKAGE}@${VERSION} is published but reads still return not-found; registry propagation lags."
+  notify:
+    name: Notify ntfy
+    # Runs after the publish jobs whatever they decided, so a failed prepare,
+    # verify, or publish still produces a notification. Cancelled runs do not.
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    needs: [prepare, verify, publish]
+    permissions:
+      contents: read
+    steps:
+      - name: Send ntfy notification
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ vars.NTFY_SERVER || 'https://ntfy.sh' }}
+          # Resolved in `prepare` from roam/identity.mjs and package.json, so this
+          # job needs no checkout to name the package it is reporting on.
+          PACKAGE: ${{ needs.prepare.outputs.name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+          MODE: ${{ needs.prepare.outputs.mode }}
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NTFY_TOPIC:-}" ]; then
+            echo "::notice::NTFY_TOPIC is not set; skipping the ntfy notification."
+            exit 0
+          fi
+
+          PACKAGE="${PACKAGE:-${GITHUB_REPOSITORY:-unknown}}"
+          VERSION="${VERSION:-unset}"
+          MODE="${MODE:-unknown}"
+          # A skipped or failed-early run never resolved a version to report.
+          if [ "$VERSION" = "unset" ]; then LABEL=""; else LABEL="v${VERSION} "; fi
+
+          outcome=success
+          for result in "$PREPARE_RESULT" "$VERIFY_RESULT" "$PUBLISH_RESULT"; do
+            case "$result" in
+              failure|cancelled) outcome=failure ;;
+            esac
+          done
+
+          # A release commit pushed by publish-npm.yml wakes this workflow, which
+          # then finds the version already published and publishes nothing. The
+          # other workflow notifies for that publish; stay quiet unless this run
+          # actually broke.
+          if [ "$MODE" = "skip" ] && [ "$outcome" = "success" ]; then
+            echo "::notice::nothing to publish (${PACKAGE}@${VERSION} already on the registry); skipping the ntfy notification."
+            exit 0
+          fi
+
+          RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-0}"
+          NPM_URL="https://www.npmjs.com/package/${PACKAGE}/v/${VERSION}"
+
+          if [ "$outcome" = failure ]; then
+            title="${PACKAGE} ${LABEL}publish failed"
+            tags=rotating_light
+            priority=high
+          else
+            title="${PACKAGE} ${LABEL}published"
+            tags=white_check_mark
+            priority=default
+          fi
+
+          body="$(printf '%s\n' \
+            "package: ${PACKAGE}@${VERSION}" \
+            "commit: ${SHA:-unset} | mode: ${MODE}" \
+            "prepare: ${PREPARE_RESULT} | verify: ${VERIFY_RESULT} | publish: ${PUBLISH_RESULT}" \
+            "npm: ${NPM_URL}" \
+            "run: ${RUN_URL}")"
+          curl --fail --silent --show-error --max-time 20 \
+            -H "Title: ${title}" \
+            -H "Tags: ${tags}" \
+            -H "Priority: ${priority}" \
+            -H "Click: ${RUN_URL}" \
+            -d "${body}" \
+            "${NTFY_SERVER%/}/${NTFY_TOPIC}"

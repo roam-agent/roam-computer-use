@@ -6,7 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+import type { PlatformDiagnostics } from "../../../../src/platform/types.ts";
+import { assertNotHostApplication, resolveSetupRuntime } from "../../../index.ts";
+
+const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const SETUP_HELPER_SCRIPT = path.join(PACKAGE_ROOT, "scripts", "setup-helper.mjs");
 const HELPER_SETUP_TIMEOUT_MS = 60_000;
 const COMMAND_TIMEOUT_MS = 15_000;
@@ -73,8 +76,11 @@ export class WindowsHelperClient {
 
 	async ensureInstalled(signal?: AbortSignal): Promise<void> {
 		if ((await isExecutable(WINDOWS_HELPER_PATH)) && this.installChecked) return;
-		// Re-enter Electron and Bun standalone hosts as their JavaScript runtimes.
-		await runProcess(process.execPath, [SETUP_HELPER_SCRIPT, "--platform", "windows", "--runtime"], HELPER_SETUP_TIMEOUT_MS, signal, { ...process.env, ELECTRON_RUN_AS_NODE: "1", BUN_BE_BUN: "1" });
+		// Re-enter Electron and Bun standalone hosts as their JavaScript runtimes, but
+		// never the app hosting Pi: `resolveSetupRuntime` refuses to exec a host that
+		// is not provably a runtime host (see `roam/host-guard.ts`).
+		const runtime = resolveSetupRuntime();
+		await runProcess(runtime.command, [SETUP_HELPER_SCRIPT, "--platform", "windows", "--runtime"], HELPER_SETUP_TIMEOUT_MS, signal, { ...process.env, ...runtime.env });
 		this.installChecked = true;
 		if (!(await isExecutable(WINDOWS_HELPER_PATH))) throw new Error(`Failed to install Windows helper at ${WINDOWS_HELPER_PATH}.`);
 	}
@@ -82,6 +88,8 @@ export class WindowsHelperClient {
 	private async process(signal?: AbortSignal): Promise<ChildProcessWithoutNullStreams> {
 		await this.ensureInstalled(signal);
 		if (this.child && this.child.exitCode === null && !this.child.killed) return this.child;
+		// Self-protection: never start the app that hosts this process.
+		assertNotHostApplication(WINDOWS_HELPER_PATH, process.execPath);
 		const child = spawn(WINDOWS_HELPER_PATH, [], { stdio: ["pipe", "pipe", "pipe"] });
 		child.stdout.setEncoding("utf8");
 		child.stderr.setEncoding("utf8");

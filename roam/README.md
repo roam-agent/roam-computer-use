@@ -4,6 +4,47 @@ Fork-local override layer for this checkout. Same idea as the `.roam/` folder an
 the `plus` packages in the `pi` repo: **upstream `src/` stays upstream-shaped, and
 every deliberate deviation is collected here.**
 
+## Layout — mirrored paths
+
+`roam/` mirrors the repo tree: an override of an existing file lives at the same
+relative path and the upstream copy is deleted, so exactly one module owns the
+name. Its importers reach across instead:
+
+```ts
+// src/platform/macos/backend.ts — upstream file, redirect only
+import { macosHelper } from "../../../roam/src/platform/macos/helper.ts";
+```
+
+| Upstream file (deleted)          | Fork-owned implementation             |
+| -------------------------------- | ------------------------------------- |
+| `src/platform/macos/helper.ts`   | `roam/src/platform/macos/helper.ts`   |
+| `src/platform/windows/helper.ts` | `roam/src/platform/windows/helper.ts` |
+
+The platform files that consume those modules (`src/platform/macos/backend.ts`,
+`browser.ts`, `permissions.ts`, `src/platform/windows/backend.ts`) are declared
+seams: their body stays upstream, and only the import line points into `roam/`.
+
+Native sources and their build output mirror the tree the same way, but they are
+whole-file copies rather than shadows behind a shim, because a Swift build cannot
+dispatch through TypeScript:
+
+| Upstream (pristine reference) | Fork-owned build input        |
+| ----------------------------- | ----------------------------- |
+| `native/macos/bridge.swift`   | `roam/native/macos/bridge.swift`   |
+| `prebuilt/macos/<arch>/bridge`| `roam/prebuilt/macos/<arch>/bridge`|
+
+`roam/native-sources.mjs` is the single resolver both sides agree on: a fork twin
+wins, an upstream-only file still builds. `native/windows/` and `native/linux/`
+have no fork twin today, so they build from upstream unchanged.
+
+```ts
+`npm run test:fork-scope` enforces this: a staged path outside the fork's own
+directories fails unless it is a declared seam or a deletion whose mirrored module
+exists under `roam/`. Fork-only modules that have no
+upstream counterpart (`identity.mjs`, `redirect.ts`, `repair.ts`,
+`host-guard.ts`, `helper-path.mjs`, `bridge/`) stay at the top of `roam/`, next
+to the barrel `index.ts`.
+
 ## What belongs here
 
 1. **Identity** (`identity.mjs`) — the only place the shipped identity is spelled
@@ -16,17 +57,23 @@ every deliberate deviation is collected here.**
    Screen Recording.
 2. **Fork bridge set** (`bridge/`) — the fork-owned macOS helper binaries:
    `bridge/macos/<arch>/bridge` for `arm64` and `x64`, plus `bridge/manifest.json`
-   recording the protocol version and a SHA-256 per artifact. Generated, never
-   hand-edited: `node scripts/build-native.mjs` refreshes it after a build and
-   `npm run bridge:refresh` re-mirrors `prebuilt/` after an upstream update.
-   `scripts/setup-helper.mjs` installs from here first and only falls back to
-   `prebuilt/` when the set is absent, so an upstream sync cannot silently
-   reinstate upstream artifacts; `npm run test:bridge-set` enforces all of it.
+   recording the protocol version, the Swift source it came from, and a SHA-256
+   per artifact. Generated, never hand-edited: `node scripts/build-native.mjs`
+   writes `roam/prebuilt/macos/<arch>/bridge` and refreshes this set, and
+   `npm run bridge:refresh` re-syncs the two. `scripts/setup-helper.mjs` installs
+   from here first and only falls back to `roam/prebuilt/` when the set is absent,
+   so an upstream sync cannot silently reinstate upstream artifacts;
+   `npm run test:bridge-set` enforces all of it.
 3. **Redirection wiring** (`redirect.ts`) — which helper app bundle, executable,
    and socket a request is redirected to. Precedence: explicit
    `PI_COMPUTER_USE_HELPER_APP_PATH` > legacy `/Applications` install (when
    writable) > per-user `~/Applications`; socket via `PI_CU_SOCKET_PATH`.
-3. **Defect fixing** (`repair.ts`) — the helper daemon outlives Pi, so a stale
+4. **Self-protection** (`host-guard.ts`) — the extension may never launch,
+   re-enter, or substitute the app hosting Pi (macOS `.app` bundle, Windows
+   install directory). The installer runtime is resolved and fails closed rather
+   than exec'ing the host; only the helper daemon may exit, and only on an
+   explicit `shutdown` request.
+5. **Defect fixing** (`repair.ts`) — the helper daemon outlives Pi, so a stale
    daemon or a stale installed bundle survives a Pi restart and shows up as a
    protocol/executable mismatch (e.g. `expected protocol 7 ... got protocol 6`).
    Repair order: detect → relaunch resolved bundle → reinstall from `roam/bridge`
@@ -38,7 +85,8 @@ every deliberate deviation is collected here.**
 - Transport, framing, or scheduling. Those stay in `src/` (`src/platform/*`,
   `src/runtime.ts`).
 - Anything that only works by weakening an invariant in `AGENTS.md`.
-- Silent mutation of `src/` files beyond the thin import the overlay needs.
+- Silent mutation of `src/` files beyond the import redirect a declared seam
+  needs.
 
 ## Maintenance contract
 
@@ -48,5 +96,6 @@ with bare `node`; keep a matching `.d.mts` next to each so `redirect.ts` and
 `repair.ts` type-check.
 
 Bumping `ROAM_HELPER_PROTOCOL_VERSION` is a **shipping step**, not just an edit:
-regenerate `prebuilt/macos/{arm64,x64}/bridge` (`npm run build:native`), or every
-installed helper will be reported — and now actively repaired — as stale.
+regenerate `roam/prebuilt/macos/{arm64,x64}/bridge` (`npm run build:native`, which
+also refreshes `roam/bridge/`), or every installed helper will be reported — and
+now actively repaired — as stale.

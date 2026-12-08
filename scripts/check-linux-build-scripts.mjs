@@ -59,6 +59,10 @@ try {
 			path.join(rootDir, "roam", "identity.mjs"),
 			path.join(fixtureHelperPathDir, "identity.mjs"),
 		),
+		fs.copyFile(
+			path.join(rootDir, "roam", "native-sources.mjs"),
+			path.join(fixtureHelperPathDir, "native-sources.mjs"),
+		),
 	]);
 	let fixtureEntry = path.join(fixtureScriptsDir, "setup-helper.mjs");
 	const linkedTempDir = `${tempDir}-link`;

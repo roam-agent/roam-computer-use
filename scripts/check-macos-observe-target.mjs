@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 
-const { macosHelper } = await import("../src/platform/macos/helper.ts");
+const { macosHelper } = await import("../roam/src/platform/macos/helper.ts");
 const { macosBackend, normalizeTarget } = await import("../src/platform/macos/backend.ts");
 const { nativeWindowRequest } = await import("../src/bridge.ts");
 

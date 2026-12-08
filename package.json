@@ -81,14 +81,15 @@
 		"test:macos-target": "tsx scripts/check-macos-observe-target.mjs",
 		"test:macos-native": "node scripts/check-macos-native-pure.mjs",
 		"test:act-outcomes": "tsx scripts/check-act-outcomes.mjs",
-		"test": "npm run typecheck && npm run docs:check && npm run test:schema && npm run test:registration && npm run test:find-params && npm run test:output && npm run test:lifecycle && npm run test:runtime && npm run test:invariants && npm run test:identity && npm run test:bridge-set && npm run test:fork-scope && npm run test:platform && npm run test:linux && npm run test:linux-scripts && npm run test:signing && npm run test:macos-path && npm run test:macos-target && npm run test:macos-native && npm run test:act-outcomes",
+		"test": "npm run typecheck && npm run docs:check && npm run test:schema && npm run test:registration && npm run test:find-params && npm run test:output && npm run test:lifecycle && npm run test:runtime && npm run test:invariants && npm run test:identity && npm run test:bridge-set && npm run test:fork-scope && npm run test:platform && npm run test:linux && npm run test:linux-scripts && npm run test:signing && npm run test:macos-path && npm run test:host-guard && npm run test:macos-target && npm run test:macos-native && npm run test:act-outcomes",
 		"build:native": "node scripts/build-native.mjs",
 		"build:windows": "node scripts/build-native.mjs --platform windows",
 		"build:linux": "node scripts/build-native.mjs --platform linux",
 		"test:linux": "tsx scripts/check-platform-linux.mjs",
 		"test:linux-scripts": "node scripts/check-linux-build-scripts.mjs",
 		"test:linux-live": "PI_CU_LIVE=1 tsx scripts/check-linux-live.mjs",
-		"prepare": "husky"
+		"prepare": "husky",
+		"test:host-guard": "node scripts/check-host-guard.mjs"
 	},
 	"dependencies": {
 		"@roam-agent/roam-sdk": "^0.2.68"

@@ -6,7 +6,7 @@
  * Fails when: the manifest is missing or malformed, an artifact is absent or has
  * drifted from its recorded SHA-256, an artifact is not the architecture it claims
  * to be, the manifest's protocol disagrees with `roam/repair.ts`, or the fork set
- * disagrees with the upstream `prebuilt/` build it was mirrored from.
+ * disagrees with the `roam/prebuilt/` build it was mirrored from.
  */
 
 import fs from "node:fs";
@@ -21,7 +21,7 @@ import {
 	readRoamBridgeManifest,
 	roamBridgePathForArch,
 	sha256File,
-	upstreamBridgePathForArch,
+	forkPrebuiltBridgePathForArch,
 } from "./lib/roam-bridge.mjs";
 
 const failures = [];
@@ -40,7 +40,7 @@ try {
 
 if (manifest) {
 	expect(manifest.protocolVersion === requiredProtocol, `manifest protocol ${manifest.protocolVersion} != required ${requiredProtocol}`);
-	expect(manifest.source === "native/macos/bridge.swift", "manifest must name the Swift source it was built from");
+	expect(manifest.source === "roam/native/macos/bridge.swift", "manifest must name the Swift source it was built from");
 	expect(manifest.packageName === ROAM_PACKAGE_NAME, `manifest package ${manifest.packageName} != ${ROAM_PACKAGE_NAME}`);
 
 	const byArch = new Map((manifest.artifacts ?? []).map((artifact) => [artifact.arch, artifact]));
@@ -73,15 +73,15 @@ if (manifest) {
 		);
 	}
 
-	// Drift against upstream builds: the fork set exists so an upstream sync cannot
-	// silently swap the shipped helper, which only holds if the two agree today.
+	// Drift against the fork build: the shipped set only stays honest if it is the
+	// binary this checkout's sources produce.
 	for (const arch of ARCHES) {
-		const upstream = upstreamBridgePathForArch(arch);
+		const built = forkPrebuiltBridgePathForArch(arch);
 		const artifact = byArch.get(arch);
-		if (!artifact || !fs.existsSync(upstream)) continue;
+		if (!artifact || !fs.existsSync(built)) continue;
 		expect(
-			(await sha256File(upstream)) === artifact.sha256,
-			`prebuilt/${PLATFORM}/${arch}/bridge has moved ahead of roam/bridge; run npm run bridge:refresh`,
+			(await sha256File(built)) === artifact.sha256,
+			`roam/prebuilt/${PLATFORM}/${arch}/bridge has moved ahead of roam/bridge; run npm run bridge:refresh`,
 		);
 	}
 }

@@ -2,10 +2,10 @@
 
 /**
  * Refresh `roam/bridge/` — the fork-owned set of macOS helper binaries — from
- * the current `prebuilt/macos/<arch>/bridge` builds, and rewrite its manifest.
+ * the current `roam/prebuilt/macos/<arch>/bridge` builds, and rewrite its manifest.
  *
  * `node scripts/build-native.mjs --arch all` already does this after each build;
- * run this script directly to re-sync after an upstream prebuilt update.
+ * run this script directly to re-sync the shipped set with the fork build.
  */
 
 import { ARCHES, refreshRoamBridgeSet, ROAM_BRIDGE_MANIFEST } from "./lib/roam-bridge.mjs";

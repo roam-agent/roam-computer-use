@@ -4,9 +4,24 @@
 # plus its declared wiring, so upstream `src/`, `extensions/`, and `native/` stay
 # pristine for upstream syncs. Merge commits are exempt — git does not run
 # pre-commit on them.
-node scripts/check-fork-scope.mjs
-if [ $? -ne 0 ]; then
-  echo "❌ Fork scope check failed. Move the override logic into roam/ or declare a seam."
+#
+# Wired with `git config core.hooksPath .husky`; `npm install` re-wires it through
+# husky's `prepare` script. Keep this file LF (pinned in .gitattributes): git runs
+# the working-tree copy through sh, and a trailing CR reaches node as part of the
+# script path, so the gate would fail to resolve and block every commit.
+
+# Hooks start at the worktree root; resolve it anyway so a GUI client's cwd cannot
+# change which index the gate reads.
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "❌ Fork scope check needs node on PATH. Install Node.js, or commit from a shell that has it." >&2
+  exit 1
+fi
+
+if ! node scripts/check-fork-scope.mjs; then
+  echo "❌ Fork scope check failed. Move the override logic into roam/ or declare a seam." >&2
   exit 1
 fi
 

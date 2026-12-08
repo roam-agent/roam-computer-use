@@ -44,6 +44,8 @@ const FORK_PATHS = new Set([
 	"AGENTS.md",
 	"CONTRIBUTING.md",
 	".gitignore",
+	// Pins LF for the hook scripts below; CRLF would break `sh .husky/pre-commit`.
+	".gitattributes",
 ]);
 
 /**

@@ -1,0 +1,5 @@
+# Git executes hook scripts from the working tree through sh, so a CR becomes part
+# of the command line (`node scripts/check-fork-scope.mjs\r` never resolves). With
+# core.autocrlf=true a plain checkout would rewrite these to CRLF, so pin LF here.
+.husky/* text eol=lf
+*.sh text eol=lf

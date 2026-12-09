@@ -174,8 +174,12 @@ check("INV-8 tsc no unused locals", () => {
 
 check("INV-9 immutable state ownership", () => {
 	const state = fs.readFileSync(path.join(root, "src/state.ts"), "utf8");
+	const runtime = fs.readFileSync(path.join(root, "src/runtime.ts"), "utf8");
+	const store = fs.readFileSync(path.join(root, "roam/saved-state-store.ts"), "utf8");
 	assert(!/runtimeState\.current(Target|Capture|Look|Outline|Note|ImageMode|StateTarget)/.test(ts), "global current UI state remains in bridge");
 	assert(state.includes("class SavedStates") && state.includes("new StateStore<UiObservation>"), "unified bounded observation store is missing");
+	assert(!runtime.includes("class StateStore") && runtime.includes('"../roam/saved-state-store.ts"'), "src/runtime.ts no longer delegates the observation store to roam/");
+	assert(store.includes("class StateStore") && store.includes("retainNewestPerResource"), "fork-owned observation store lost compaction pruning");
 });
 
 check("INV-10 resource-keyed scheduling", () => {

@@ -41,7 +41,8 @@ expect("generated reference docs are allowed", root, ["docs/content/docs/referen
 expect("root wiring files are allowed", root, ["package.json", "tsconfig.json"], 0);
 expect("declared seam is allowed", root, ["src/platform/macos/backend.ts"], 0);
 expect("declared extension seam is allowed", root, ["extensions/computer-use.ts"], 0);
-expect("upstream src is blocked", root, ["src/bridge.ts"], 1, "src/bridge.ts");
+expect("declared state seam is allowed", root, ["src/runtime.ts", "src/bridge.ts"], 0);
+expect("upstream src is blocked", root, ["src/view.ts"], 1, "src/view.ts");
 expect("other upstream extension files are blocked", root, ["extensions/other.ts"], 1, "extensions/other.ts");
 expect("native helper source is blocked", root, ["native/macos/bridge.swift"], 1, "native/macos/bridge.swift");
 expect("hand-written docs are blocked", root, ["docs/content/docs/tools.mdx"], 1, "docs/content/docs/tools.mdx");
@@ -58,11 +59,11 @@ try {
 	const importOverlay = 'import { macosHelper } from "../../roam/src/platform/macos/helper.ts";\n';
 	write("src/platform/macos/backend.ts", importOverlay);
 	write("src/platform/windows/backend.ts", importOverlay);
-	write("src/bridge.ts", importOverlay);
+	write("src/view.ts", importOverlay);
 	write("src/unrelated.ts", "export const value = 1;\n");
 
 	expect("declared seam may import the overlay", fixture, ["src/platform/macos/backend.ts"], 0);
-	expect("undeclared src file may not import the overlay", fixture, ["src/bridge.ts"], 1, "import the roam/ overlay");
+	expect("undeclared src file may not import the overlay", fixture, ["src/view.ts"], 1, "import the roam/ overlay");
 	expect("src file without the overlay import is only checked for scope", fixture, ["src/unrelated.ts"], 1, "Off-scope staged files");
 
 	console.log("check-fork-scope: mirror rule");

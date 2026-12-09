@@ -1,51 +1,11 @@
-import { randomUUID } from "node:crypto";
-
-export interface StoredState<T> {
-	stateId: string;
-	resourceKey: string;
-	epoch: number;
-	value: T;
-}
+// The fork owns the observation store so a compaction can prune it; `roam/saved-state-store.ts`
+// is the module, and this upstream file keeps scheduling and re-exports the store.
+export { StateStore, type StoredState } from "../roam/saved-state-store.ts";
 
 export class StaleResourceStateError extends Error {
 	constructor(readonly resourceKey: string, readonly expectedEpoch: number, readonly actualEpoch: number) {
 		super(`State is stale for ${resourceKey}: expected epoch ${expectedEpoch}, current epoch ${actualEpoch}.`);
 		this.name = "StaleResourceStateError";
-	}
-}
-
-/** Bounded insertion-ordered store for immutable agent-facing observations. */
-export class StateStore<T> {
-	private readonly records = new Map<string, StoredState<T>>();
-
-	constructor(private readonly limit = 128) {}
-
-	create(resourceKey: string, epoch: number, value: T): StoredState<T> {
-		const record = { stateId: randomUUID(), resourceKey, epoch, value };
-		this.set(record);
-		return record;
-	}
-
-	set(record: StoredState<T>): void {
-		this.records.delete(record.stateId);
-		this.records.set(record.stateId, record);
-		while (this.records.size > this.limit) {
-			const oldest = this.records.keys().next().value as string | undefined;
-			if (!oldest) break;
-			this.records.delete(oldest);
-		}
-	}
-
-	get(stateId: string): StoredState<T> | undefined {
-		return this.records.get(stateId);
-	}
-
-	clear(): void {
-		this.records.clear();
-	}
-
-	get size(): number {
-		return this.records.size;
 	}
 }
 

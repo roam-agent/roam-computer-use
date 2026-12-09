@@ -62,6 +62,11 @@ const SEAM_PATHS = new Set([
 	// Owns the public tool/command surface; imports the SDK through src/extension/index.ts so an
 	// installed copy loads under Roam's resolver instead of a direct peer import.
 	"extensions/computer-use.ts",
+	// Keeps ResourceScheduler upstream and re-exports the fork-owned observation store, so a
+	// compaction can prune saved states without the upstream module carrying that behaviour.
+	"src/runtime.ts",
+	// Resolves state ids against the fork-owned store and reports the ids a compaction dropped.
+	"src/bridge.ts",
 ]);
 
 /**

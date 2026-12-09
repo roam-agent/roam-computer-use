@@ -19,6 +19,7 @@ import {
 	executeReadText,
 	executeSearchUi,
 	executeWaitFor,
+	pruneStatesForCompaction,
 	reconstructStateFromBranch,
 	setComputerUseActivity,
 	shutdownComputerUseSession,
@@ -26,6 +27,7 @@ import {
 import { getComputerUseConfig, getLoadedComputerUseConfig, loadComputerUseConfig } from "../src/config.ts";
 // Fork overlay: user-facing product name, so the palette and status never say upstream's name.
 import { ROAM_APP_NAME } from "../roam/index.ts";
+import { installCompactionPruning } from "../roam/compaction.ts";
 
 const stateId = Type.String({ description: "Required state id owning every @e ref used by this operation" });
 const point = { x: Type.Number(), y: Type.Number() };
@@ -228,6 +230,8 @@ export default function computerUseExtension(pi: ExtensionAPI): void {
 		activityGlowActive = false;
 		try { await setComputerUseActivity(false); } catch {}
 	});
+
+	installCompactionPruning(pi, pruneStatesForCompaction);
 
 	pi.on("session_shutdown", async () => {
 		activityGlowActive = false;

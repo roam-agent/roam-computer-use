@@ -16,6 +16,7 @@ import computerUseExtension from "../extensions/computer-use.ts";
 const root = path.resolve(new URL("..", import.meta.url).pathname);
 const entrySource = fs.readFileSync(path.join(root, "extensions/computer-use.ts"), "utf8");
 const seamSource = fs.readFileSync(path.join(root, "src/extension/index.ts"), "utf8");
+const compactionSource = fs.readFileSync(path.join(root, "roam/compaction.ts"), "utf8");
 
 const EXPECTED_TOOLS = [
 	"find_roots",
@@ -93,6 +94,15 @@ async function main() {
 	assert(
 		/export\s+\*\s+from\s+"@roam-agent\/roam-sdk"/.test(seamSource),
 		"src/extension/index.ts no longer re-exports @roam-agent/roam-sdk",
+	);
+
+	assert(
+		/installCompactionPruning\(pi, pruneStatesForCompaction\)/.test(entrySource),
+		"extension no longer prunes saved states after a compaction",
+	);
+	assert(
+		/pi\.on\("session_compact"/.test(compactionSource) && /pruneStates\(\)/.test(compactionSource),
+		"roam/compaction.ts no longer prunes saved states after a compaction",
 	);
 
 	console.log(`PASS extension registration (/computer-use + ${tools.length} tools via roam-sdk)`);

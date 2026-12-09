@@ -105,4 +105,21 @@ await assert.rejects(
 );
 
 await scheduler.close();
+
+// Compaction keeps the newest observation per resource and explains the ids it dropped.
+const compactionStates = new StateStore(4);
+const olderState = compactionStates.create("pid:9", 1, { label: "old" });
+const newerState = compactionStates.create("pid:9", 2, { label: "new" });
+const otherState = compactionStates.create("pid:7", 3, { label: "other" });
+const droppedByCompaction = compactionStates.retainNewestPerResource();
+assert.deepEqual(droppedByCompaction, [olderState.stateId], "compaction did not drop exactly the older observation of a window");
+assert.equal(compactionStates.get(newerState.stateId), newerState, "compaction dropped the newest observation of a window");
+assert.equal(compactionStates.get(otherState.stateId), otherState, "compaction dropped another window's observation");
+assert.equal(compactionStates.wasDroppedAtCompaction(olderState.stateId), true, "compaction-dropped id is not reported as dropped");
+assert.equal(compactionStates.wasDroppedAtCompaction(newerState.stateId), false, "kept id was reported as dropped");
+compactionStates.set(olderState);
+assert.equal(compactionStates.wasDroppedAtCompaction(olderState.stateId), false, "re-saving a state left its compaction tombstone behind");
+compactionStates.clear();
+assert.equal(compactionStates.wasDroppedAtCompaction(olderState.stateId), false, "clearing the store kept a compaction tombstone");
+
 console.log("Runtime concurrency checks passed.");

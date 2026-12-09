@@ -6,6 +6,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@earendil-works/pi-coding-agent";
+// Fork overlay: a compaction prunes the observation store, so its drop message lives in roam/.
+import { compactionDropMessage } from "../roam/compaction.ts";
 import { canRetryInForeground, outcomeAfterCheck, outcomeAfterObservedValues, prepareAction, type ActionState, type PreparedAction } from "./actions.ts";
 import { cdpClickForContext, cdpDragForContext, cdpEvaluateForContext, cdpKeypressForContext, cdpMouseForContext, cdpNavigateContext, cdpScrollForContext, cdpSnapshotForContext, cdpTabForWindow, cdpTypeFocusedForContext, cdpTypeForContext, disconnectCdp, listCdpPageContexts, type CdpConsoleEntry, type CdpPageSnapshot } from "./cdp.ts";
 import { getComputerUseConfig, isBrowserUseEnabled, isHeadlessMode, loadComputerUseConfig } from "./config.ts";
@@ -332,6 +334,14 @@ function persistOperation(state: OperationState): void {
 
 export async function setComputerUseActivity(active: boolean): Promise<void> {
 	await currentPlatformBackend.setActivity?.(active);
+}
+
+/**
+ * Keeps the newest saved observation per window and reports how many older states a compaction
+ * dropped, so their ids fail with a compaction-specific message instead of "evicted".
+ */
+export function pruneStatesForCompaction(): number {
+	return savedStates.store.retainNewestPerResource().length;
 }
 
 /** Release handles and state owned by the current Pi session. */
@@ -2289,7 +2299,9 @@ async function executeTool<P, T>(ctx: ExtensionContext, params: P, signal: Abort
 	const requestedStateId = outputRef ? undefined : trimOrUndefined((params as { stateId?: string } | undefined)?.stateId);
 	const stateRecord = requestedStateId ? savedStates.get(requestedStateId) : undefined;
 	if (requestedStateId && !stateRecord) {
-		throw new Error(`State '${requestedStateId}' is unavailable or was evicted. Observe the root again.`);
+		throw new Error(savedStates.store.wasDroppedAtCompaction(requestedStateId)
+			? compactionDropMessage(requestedStateId)
+			: `State '${requestedStateId}' is unavailable or was evicted. Observe the root again.`);
 	}
 	const operation = savedStates.hydrate(stateRecord);
 	return await savedStates.operations.run(operation, async () => {

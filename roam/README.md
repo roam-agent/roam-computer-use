@@ -21,8 +21,11 @@ import { macosHelper } from "../../../roam/src/platform/macos/helper.ts";
 | `src/platform/windows/helper.ts` | `roam/src/platform/windows/helper.ts` |
 
 The platform files that consume those modules (`src/platform/macos/backend.ts`,
-`browser.ts`, `permissions.ts`, `src/platform/windows/backend.ts`) are declared
-seams: their body stays upstream, and only the import line points into `roam/`.
+`browser.ts`, `permissions.ts`, `src/platform/windows/backend.ts`), the extension
+entry (`extensions/computer-use.ts`), and the state seams (`src/runtime.ts`,
+`src/bridge.ts`) are declared seams: their body stays upstream, and only the
+override a declared seam needs points into `roam/` (`src/runtime.ts` keeps
+`ResourceScheduler` and re-exports the fork-owned observation store).
 
 Native sources and their build output mirror the tree the same way, but they are
 whole-file copies rather than shadows behind a shim, because a Swift build cannot
@@ -45,8 +48,8 @@ it survive an npm upgrade.
 directories fails unless it is a declared seam or a deletion whose mirrored module
 exists under `roam/`. Fork-only modules that have no
 upstream counterpart (`identity.mjs`, `redirect.ts`, `repair.ts`,
-`host-guard.ts`, `helper-path.mjs`, `bridge/`) stay at the top of `roam/`, next
-to the barrel `index.ts`.
+`host-guard.ts`, `helper-path.mjs`, `saved-state-store.ts`, `compaction.ts`,
+`bridge/`) stay at the top of `roam/`, next to the barrel `index.ts`.
 
 ## What belongs here
 
@@ -88,11 +91,21 @@ to the barrel `index.ts`.
    Repair order: detect → relaunch resolved bundle → reinstall from `roam/bridge`
    → relaunch → re-verify. If it still mismatches, fail closed with an actionable
    message instead of pretending the tool works.
+6. **Compaction pruning** (`saved-state-store.ts`, `compaction.ts`) — the saved
+   observations are held in a fork-owned bounded store, because a compaction
+   replaces the transcript with a summary and an observation from before it can
+   no longer be justified by what the model sees. `session_compact` keeps the
+   newest observation per window, tombstones the ids it dropped (bounded by the
+   same store limit), and a later `@e`/`@o` reference to one of them fails with
+   `State '<id>' was dropped at compaction. Observe the root again.` instead of
+   the generic eviction message. It hooks the post-compaction event, not
+   `session_before_compact`, because that one is cancellable.
 
 ## What does not belong here
 
-- Transport, framing, or scheduling. Those stay in `src/` (`src/platform/*`,
-  `src/runtime.ts`).
+- Transport, framing, or scheduling. Those stay in `src/` (`src/platform/*`, and
+  `ResourceScheduler` in `src/runtime.ts`; the observation store it re-exports is
+  covered by item 6).
 - Anything that only works by weakening an invariant in `AGENTS.md`.
 - Silent mutation of `src/` files beyond the import redirect a declared seam
   needs.

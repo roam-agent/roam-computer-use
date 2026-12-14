@@ -7,10 +7,14 @@ import { macosHelper } from "./helper.ts";
  * back exactly as the user left it, not just minimally active.
  */
 async function activateApp(target: FrontFocus): Promise<boolean> {
-	const result = await macosHelper.command<{ restored?: boolean }>("restoreUserFocus", {
+	const result = await macosHelper.command<{ restored?: boolean; frontmostPid?: number }>("restoreUserFocus", {
 		pid: target.pid,
 		...(target.windowTitle ? { windowTitle: target.windowTitle } : {}),
+		...(target.windowRef ? { windowRef: target.windowRef } : {}),
+		...(target.windowId ? { windowId: target.windowId } : {}),
 	});
+	// The helper reports the app it left in front: a request the window server ignored is not a restore.
+	if (typeof result?.frontmostPid === "number") return result.frontmostPid === target.pid;
 	return result?.restored === true;
 }
 

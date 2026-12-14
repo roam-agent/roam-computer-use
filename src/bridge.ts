@@ -9,6 +9,7 @@ import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from 
 // Fork overlay: a compaction prunes the observation store, so its drop message lives in roam/.
 import { compactionDropMessage } from "../roam/compaction.ts";
 import { ensureCdpPage, probeCdpPort, resolveCdpPort } from "../roam/cdp-port.ts";
+import type { FocusRestoreReport } from "../roam/src/focus-restore.ts";
 import { createFocusRestore } from "../roam/src/platform/macos/focus-restore.ts";
 import { canRetryInForeground, outcomeAfterCheck, outcomeAfterObservedValues, prepareAction, type ActionState, type PreparedAction } from "./actions.ts";
 import { cdpClickForContext, cdpDragForContext, cdpEvaluateForContext, cdpKeypressForContext, cdpMouseForContext, cdpNavigateContext, cdpScrollForContext, cdpSnapshotForContext, cdpTabForWindow, cdpTypeFocusedForContext, cdpTypeForContext, disconnectCdp, listCdpPageContexts, type CdpConsoleEntry, type CdpPageSnapshot } from "./cdp.ts";
@@ -1991,6 +1992,31 @@ export async function terminalDesktopActionResult(
 	};
 }
 
+function focusReportLine(report: FocusRestoreReport): string | undefined {
+	if (report.outcome === "restored") {
+		return `Focus: ${report.appName ?? "the displaced app"} is back in front.`;
+	}
+	if (report.outcome === "unavailable") {
+		return `Focus: could not restore ${report.appName ?? "the displaced app"} — ${report.reason ?? "the activation was ignored"}.`;
+	}
+	return undefined;
+}
+
+/**
+ * Say who is in front after a desktop transaction. A restore that silently does nothing looks exactly
+ * like a restore that was never asked for, so both outcomes are reported instead of logged.
+ */
+function withFocusReport<T>(result: AgentToolResult<T>, report: FocusRestoreReport): AgentToolResult<T> {
+	const line = focusReportLine(report);
+	if (!line) return result;
+	const content = [...result.content];
+	const index = content.map((item) => item.type).lastIndexOf("text");
+	if (index < 0) return { ...result, content: [...content, { type: "text" as const, text: line }] };
+	const item = content[index] as { type: "text"; text: string };
+	content[index] = { ...item, text: `${item.text}\n${line}` };
+	return { ...result, content };
+}
+
 async function performDesktopTransaction(params: ActParams, actions: UiAction[], signal?: AbortSignal): Promise<AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails>> {
 	const state = operationState();
 	state.currentImageMode = "auto";
@@ -2002,8 +2028,10 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 	const target = await ensureTargetWindowId(await resolveCurrentTarget(signal, { preferModal: false }), signal);
 	const noteBefore = state.currentNote;
 	const focusBefore = await desktopFocusRestore.capture(signal);
+	let result: AgentToolResult<ComputerUseDetails | TerminalDesktopActionDetails> | undefined;
+	let failure: unknown;
 	try {
-		return await withWindowWriteLock(target, async () => {
+		result = await withWindowWriteLock(target, async () => {
 			const headless = getComputerUseConfig().headless;
 			const execution = await dispatchUiTransaction(actions, target, look, headless, signal);
 			const executedActions = actions.slice(0, execution.actionCount ?? actions.length);
@@ -2055,10 +2083,14 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 				return await terminalDesktopActionResult(target, baseView.stateId, execution, error, condition);
 			}
 		});
-	} finally {
-		// Apps that raise themselves cannot be stopped from outside; put the displaced app back in front.
-		await desktopFocusRestore.settle(focusBefore);
+	} catch (error) {
+		failure = error;
 	}
+	// Apps that raise themselves cannot be stopped from outside, so the displaced app is put back in
+	// front here, after the transaction — and the report says what actually happened, not what was asked.
+	const focusReport = await desktopFocusRestore.settle(focusBefore);
+	if (failure) throw failure;
+	return withFocusReport(result!, focusReport);
 }
 
 async function performBrowserTransaction(params: ActParams, actions: UiAction[], signal?: AbortSignal): Promise<AgentToolResult<BrowserObservationDetails>> {

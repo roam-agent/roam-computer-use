@@ -1101,37 +1101,51 @@ final class Bridge {
 	private func restoreUserFocus(_ request: [String: Any]) throws -> [String: Any] {
 		let pid = Int32(try intArg(request, "pid"))
 		let targetTitle = optionalStringArg(request, "windowTitle")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+		let windowId = optionalIntArg(request, "windowId").map { UInt32($0) }
+		let windowRef = optionalStringArg(request, "windowRef")
 		guard let app = NSRunningApplication(processIdentifier: pid) else {
 			throw BridgeFailure(message: "App with pid \(pid) is no longer running", code: "app_not_found")
 		}
 
-		let appRestored = app.activate()
+		// `activateAllWindows` is what actually brings the app's windows forward (and crosses Spaces);
+		// a bare activate() only requests activation and is ignored often enough to look like a no-op.
+		let appRestored = app.activate(options: [.activateAllWindows])
 		var restoredWindowTitle = ""
 		var windowRestored = false
 
-		if !targetTitle.isEmpty {
+		if windowId != nil || windowRef != nil || !targetTitle.isEmpty {
 			let appElement = AXUIElementCreateApplication(pid)
-			let windows = axElementArray(appElement, attribute: kAXWindowsAttribute as CFString)
-			let normalizedTarget = targetTitle.lowercased()
-			if let match = windows.first(where: {
-				(stringAttribute($0, attribute: kAXTitleAttribute as CFString) ?? "")
-					.trimmingCharacters(in: .whitespacesAndNewlines)
-					.lowercased() == normalizedTarget
-			}) {
-				restoredWindowTitle = stringAttribute(match, attribute: kAXTitleAttribute as CFString) ?? ""
-				let setMainStatus = AXUIElementSetAttributeValue(match, kAXMainAttribute as CFString, kCFBooleanTrue)
-				let setFocusedStatus = AXUIElementSetAttributeValue(match, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-				let raiseStatus = AXUIElementPerformAction(match, kAXRaiseAction as CFString)
+			var match: AXUIElement?
+			if let window = windowElement(pid: pid, windowId: windowId, windowRef: windowRef) {
+				match = window
+			} else if !targetTitle.isEmpty {
+				let windows = axElementArray(appElement, attribute: kAXWindowsAttribute as CFString)
+				let normalizedTarget = targetTitle.lowercased()
+				match = windows.first(where: {
+					(stringAttribute($0, attribute: kAXTitleAttribute as CFString) ?? "")
+						.trimmingCharacters(in: .whitespacesAndNewlines)
+						.lowercased() == normalizedTarget
+				})
+			}
+			if let window = match {
+				restoredWindowTitle = stringAttribute(window, attribute: kAXTitleAttribute as CFString) ?? ""
+				let setMainStatus = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+				let setFocusedStatus = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+				let raiseStatus = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
 				windowRestored = setMainStatus == .success || setFocusedStatus == .success || raiseStatus == .success
 			}
 		}
 
+		// Report the app that is actually in front afterwards, so the client can verify the restore
+		// instead of trusting an activation request the window server may have ignored.
+		let frontmostPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
 		return [
 			"restored": appRestored || windowRestored,
 			"appRestored": appRestored,
 			"windowRestored": windowRestored,
 			"appName": app.localizedName ?? "Unknown App",
 			"windowTitle": restoredWindowTitle,
+			"frontmostPid": Int(frontmostPid),
 		]
 	}
 

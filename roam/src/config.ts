@@ -296,6 +296,7 @@ Some apps raise themselves as soon as they receive input, and the raise happens 
 
 - The restore only runs when the operation actually displaced focus, so a session that stays in the background never re-activates anything.
 - The restore is skipped when the app in front before the operation is the target itself: nothing was displaced, and the target stays where it is.
+- The activation request is verified by reading the frontmost app again, and retried once when the window server ignored it. The result of an action reports `Focus: <app> is back in front` when the restore worked, and `Focus: could not restore <app> — <reason>` when it did not, so a restore that silently does nothing is never mistaken for one that was not asked for.
 - Failures to capture or restore focus never fail the action; the operation's result is reported as usual.
 
 Set it to `false` when the target app should stay in front after each operation, for example while you watch the agent work in that app.

@@ -9,6 +9,7 @@ import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from 
 // Fork overlay: a compaction prunes the observation store, so its drop message lives in roam/.
 import { compactionDropMessage } from "../roam/compaction.ts";
 import { ensureCdpPage, probeCdpPort, resolveCdpPort } from "../roam/cdp-port.ts";
+import { createFocusRestore } from "../roam/src/platform/macos/focus-restore.ts";
 import { canRetryInForeground, outcomeAfterCheck, outcomeAfterObservedValues, prepareAction, type ActionState, type PreparedAction } from "./actions.ts";
 import { cdpClickForContext, cdpDragForContext, cdpEvaluateForContext, cdpKeypressForContext, cdpMouseForContext, cdpNavigateContext, cdpScrollForContext, cdpSnapshotForContext, cdpTabForWindow, cdpTypeFocusedForContext, cdpTypeForContext, disconnectCdp, listCdpPageContexts, type CdpConsoleEntry, type CdpPageSnapshot } from "./cdp.ts";
 import { getComputerUseConfig, isBackgroundMode, isBrowserUseEnabled, isHeadlessMode, loadComputerUseConfig } from "../roam/src/config.ts";
@@ -639,6 +640,8 @@ function formatWindowLine(window: ListWindowsDetails["windows"][number]): string
 	const pairing = window.pairing ? `, pairing ${window.pairing.confidence}/${Math.round(window.pairing.score)}` : "";
 	return `- ${window.windowRef} ${window.kind} ${window.app} pid ${window.pid} — ${window.windowTitle || "(untitled)"} (z ${window.zOrder}, ${id}, frame ${frame}${pairing}${flags ? `, ${flags}` : ""})`;
 }
+
+const desktopFocusRestore = createFocusRestore(async (signal) => await getFrontmost(signal));
 
 async function getFrontmost(signal?: AbortSignal): Promise<FrontmostResult> {
 	return await currentPlatformBackend.getFrontmost(signal);
@@ -1998,59 +2001,65 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 	const scopeNode = condition ? conditionScopeNode(look.parsedOutline!, condition) : undefined;
 	const target = await ensureTargetWindowId(await resolveCurrentTarget(signal, { preferModal: false }), signal);
 	const noteBefore = state.currentNote;
-	return await withWindowWriteLock(target, async () => {
-		const headless = getComputerUseConfig().headless;
-		const background = getComputerUseConfig().background;
-		const execution = await dispatchUiTransaction(actions, target, look, headless, background, signal);
-		const executedActions = actions.slice(0, execution.actionCount ?? actions.length);
-		try {
-			if (condition) {
-				const { text: expectedText, role: expectedRole, value: expectedValue, scopeExact, gone, timeoutMs } = condition;
-				const beforePresent = outlineConditionPresent(look.parsedOutline!, condition);
-				const desiredWasPreexisting = beforePresent !== gone;
-				const verification = await currentPlatformBackend.waitFor({
-					...nativeWindowRequest(target),
-					lookId: look.parsedOutline!.lookId,
-					text: expectedText,
-					role: platformRole(look.parsedOutline!, expectedRole),
-					value: expectedValue,
-					scopeRef: scopeNode ? wireRefForNode(scopeNode) : undefined,
-					scopeExact,
-					gone,
-					timeoutMs,
-				}, { signal, timeoutMs: timeoutMs + 2_000 });
-				execution.verification = {
-					status: verification.found ? (desiredWasPreexisting ? "preexisting" : "verified") : "failed",
-					text: expectedText,
-					role: expectedRole,
-					value: expectedValue,
-					gone: gone || undefined,
-					timeoutMs,
-				};
-				execution.outcome = outcomeAfterCheck(execution.outcome ?? "unknown", execution.verification.status);
-				if (!verification.found) {
-					execution.error = {
-						code: "postcondition_failed",
-						message: `The action was delivered but its postcondition was not satisfied within ${timeoutMs}ms.`,
+	const focusBefore = await desktopFocusRestore.capture(signal);
+	try {
+		return await withWindowWriteLock(target, async () => {
+			const headless = getComputerUseConfig().headless;
+			const background = getComputerUseConfig().background;
+			const execution = await dispatchUiTransaction(actions, target, look, headless, background, signal);
+			const executedActions = actions.slice(0, execution.actionCount ?? actions.length);
+			try {
+				if (condition) {
+					const { text: expectedText, role: expectedRole, value: expectedValue, scopeExact, gone, timeoutMs } = condition;
+					const beforePresent = outlineConditionPresent(look.parsedOutline!, condition);
+					const desiredWasPreexisting = beforePresent !== gone;
+					const verification = await currentPlatformBackend.waitFor({
+						...nativeWindowRequest(target),
+						lookId: look.parsedOutline!.lookId,
+						text: expectedText,
+						role: platformRole(look.parsedOutline!, expectedRole),
+						value: expectedValue,
+						scopeRef: scopeNode ? wireRefForNode(scopeNode) : undefined,
+						scopeExact,
+						gone,
+						timeoutMs,
+					}, { signal, timeoutMs: timeoutMs + 2_000 });
+					execution.verification = {
+						status: verification.found ? (desiredWasPreexisting ? "preexisting" : "verified") : "failed",
+						text: expectedText,
+						role: expectedRole,
+						value: expectedValue,
+						gone: gone || undefined,
+						timeoutMs,
 					};
+					execution.outcome = outcomeAfterCheck(execution.outcome ?? "unknown", execution.verification.status);
+					if (!verification.found) {
+						execution.error = {
+							code: "postcondition_failed",
+							message: `The action was delivered but its postcondition was not satisfied within ${timeoutMs}ms.`,
+						};
+					}
+				} else {
+					await sleep(settleMsForExecution(execution), signal);
 				}
-			} else {
-				await sleep(settleMsForExecution(execution), signal);
+				const capture = await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, target);
+				execution.outcome = outcomeAfterObservedValues(execution.outcome ?? "unknown", executedActions, (ref) => nodeByRef(capture.outline, ref)?.value);
+				for (const action of executedActions) {
+					state.currentNote = noteAfterAct(state.currentNote ?? noteBefore, action.ref, capture.outline, { window: noteWindowForTarget(capture.target, capture.look), rootDelta: execution.rootDelta });
+				}
+				return await buildToolResult("act_ui", `Executed ${executedActions.length} checked UI action${executedActions.length === 1 ? "" : "s"} in ${target.appName} — ${target.windowTitle}. Returned state ${capture.capture.stateId}.`, capture, execution, signal, state.currentImageMode, baseView);
+			} catch (error) {
+				if (signal?.aborted) {
+					clearDesktopOperationState(state);
+					throw error;
+				}
+				return await terminalDesktopActionResult(target, baseView.stateId, execution, error, condition);
 			}
-			const capture = await captureCurrentTarget(signal, "auto", AUTO_IMAGE_MAX_DIMENSION, target);
-			execution.outcome = outcomeAfterObservedValues(execution.outcome ?? "unknown", executedActions, (ref) => nodeByRef(capture.outline, ref)?.value);
-			for (const action of executedActions) {
-				state.currentNote = noteAfterAct(state.currentNote ?? noteBefore, action.ref, capture.outline, { window: noteWindowForTarget(capture.target, capture.look), rootDelta: execution.rootDelta });
-			}
-			return await buildToolResult("act_ui", `Executed ${executedActions.length} checked UI action${executedActions.length === 1 ? "" : "s"} in ${target.appName} — ${target.windowTitle}. Returned state ${capture.capture.stateId}.`, capture, execution, signal, state.currentImageMode, baseView);
-		} catch (error) {
-			if (signal?.aborted) {
-				clearDesktopOperationState(state);
-				throw error;
-			}
-			return await terminalDesktopActionResult(target, baseView.stateId, execution, error, condition);
-		}
-	});
+		});
+	} finally {
+		// Apps that raise themselves cannot be stopped from outside; put the displaced app back in front.
+		await desktopFocusRestore.settle(focusBefore);
+	}
 }
 
 async function performBrowserTransaction(params: ActParams, actions: UiAction[], signal?: AbortSignal): Promise<AgentToolResult<BrowserObservationDetails>> {

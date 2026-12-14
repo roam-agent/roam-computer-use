@@ -6,6 +6,8 @@ export interface ComputerUseConfig {
 	browser_use: boolean;
 	headless: boolean;
 	background: boolean;
+	/** Bring the app that was frontmost before an operation back to the front once it finishes. */
+	restore_focus: boolean;
 	cursor_overlay: boolean;
 	activity_glow: boolean;
 	managed_browser: "helium" | "chrome";
@@ -31,6 +33,7 @@ const DEFAULT_CONFIG: ComputerUseConfig = {
 	browser_use: true,
 	headless: false,
 	background: false,
+	restore_focus: true,
 	cursor_overlay: true,
 	activity_glow: false,
 	managed_browser: "chrome",
@@ -64,11 +67,13 @@ function normalizePartial(raw: unknown): Partial<ComputerUseConfig> {
 	const browserUse = parseBoolean((source as any).browser_use);
 	const headless = parseBoolean((source as any).headless);
 	const background = parseBoolean((source as any).background);
+	const restoreFocus = parseBoolean((source as any).restore_focus);
 	const cursorOverlay = parseBoolean((source as any).cursor_overlay);
 	const activityGlow = parseBoolean((source as any).activity_glow);
 	if (browserUse !== undefined) out.browser_use = browserUse;
 	if (headless !== undefined) out.headless = headless;
 	if (background !== undefined) out.background = background;
+	if (restoreFocus !== undefined) out.restore_focus = restoreFocus;
 	if (cursorOverlay !== undefined) out.cursor_overlay = cursorOverlay;
 	if (activityGlow !== undefined) out.activity_glow = activityGlow;
 	const managedBrowser = (source as any).managed_browser;
@@ -106,11 +111,13 @@ function readEnv(): Partial<ComputerUseConfig> {
 	const browserUse = parseBoolean(process.env.PI_COMPUTER_USE_BROWSER_USE);
 	const headless = parseBoolean(process.env.PI_COMPUTER_USE_HEADLESS);
 	const background = parseBoolean(process.env.PI_COMPUTER_USE_BACKGROUND);
+	const restoreFocus = parseBoolean(process.env.PI_COMPUTER_USE_RESTORE_FOCUS);
 	const cursorOverlay = parseBoolean(process.env.PI_COMPUTER_USE_CURSOR_OVERLAY);
 	const activityGlow = parseBoolean(process.env.PI_COMPUTER_USE_ACTIVITY_GLOW);
 	if (browserUse !== undefined) out.browser_use = browserUse;
 	if (headless !== undefined) out.headless = headless;
 	if (background !== undefined) out.background = background;
+	if (restoreFocus !== undefined) out.restore_focus = restoreFocus;
 	if (cursorOverlay !== undefined) out.cursor_overlay = cursorOverlay;
 	if (activityGlow !== undefined) out.activity_glow = activityGlow;
 	const managedBrowser = process.env.PI_COMPUTER_USE_MANAGED_BROWSER;
@@ -156,7 +163,11 @@ export function isBrowserUseEnabled(): boolean {
 	return activeConfig.browser_use;
 }
 
-export const BOOLEAN_CONFIG_KEYS = ["browser_use", "headless", "background", "cursor_overlay", "activity_glow"] as const;
+export function isFocusRestoreEnabled(): boolean {
+	return activeConfig.restore_focus;
+}
+
+export const BOOLEAN_CONFIG_KEYS = ["browser_use", "headless", "background", "restore_focus", "cursor_overlay", "activity_glow"] as const;
 
 export type BooleanConfigKey = (typeof BOOLEAN_CONFIG_KEYS)[number];
 export type ConfigKey = BooleanConfigKey | "managed_browser" | "cdp_port";
@@ -221,7 +232,7 @@ export function writeProjectConfigValue(cwd: string, key: ConfigKey, value: Conf
 /*
 PI_DOCS_REFERENCE_BEGIN reference/configuration
 
-Configuration controls browser access, browser automation ports, strict accessibility execution, background operation, the macOS agent cursor, and the macOS activity glow.
+Configuration controls browser access, browser automation ports, strict accessibility execution, background operation, focus restoration, the macOS agent cursor, and the macOS activity glow.
 
 ## Files
 
@@ -248,6 +259,7 @@ Example:
   "cdp_port": 9222,
   "headless": false,
   "background": false,
+  "restore_focus": true,
   "cursor_overlay": true,
   "activity_glow": true
 }
@@ -295,6 +307,20 @@ Actions that only work through physical input fail closed with `foreground_requi
 
 `headless: true` wins over this setting and is stricter: it drops the pid-delivered keyboard and pointer input as well, so every `typeText` and `keypress` fails.
 
+### `restore_focus`
+
+Default: `{{config-default:restore_focus}}`
+
+When `true`, an operation that makes the target app raise itself to the front leaves the app that was in front before the operation back in front once the operation finishes.
+
+Some apps raise themselves as soon as they receive input, and the raise happens inside the app, so nothing outside it can prevent it. Electron and VS Code-style apps are the common case: a posted click or a focus change inside the web content activates the app. Instead of fighting it, Roam records which app is frontmost before an action runs and re-activates that app afterwards, along with its window, so the app you were working in keeps the keyboard.
+
+- The restore only runs when the operation actually displaced focus, so a session that stays in the background never re-activates anything.
+- The restore is skipped when the app in front before the operation is the target itself: nothing was displaced, and the target stays where it is.
+- Failures to capture or restore focus never fail the action; the operation's result is reported as usual.
+
+Set it to `false` when the target app should stay in front after each operation, for example while you watch the agent work in that app.
+
 ### `cursor_overlay`
 
 Default: `{{config-default:cursor_overlay}}`
@@ -333,7 +359,7 @@ PI_COMPUTER_USE_CDP_PORT=9222
 
 `PI_COMPUTER_USE_CDP_PORT` overrides `cdp_port` for one session.
 
-`PI_COMPUTER_USE_HEADLESS=1` prohibits foreground fallback. `PI_COMPUTER_USE_BACKGROUND=1` keeps actions in the background without the headless ban on input posted into the target process. `PI_COMPUTER_USE_DELIVERY_POLICY` is a debugging input; normal policy belongs in configuration rather than individual model calls.
+`PI_COMPUTER_USE_HEADLESS=1` prohibits foreground fallback. `PI_COMPUTER_USE_BACKGROUND=1` keeps actions in the background without the headless ban on input posted into the target process. `PI_COMPUTER_USE_RESTORE_FOCUS=0` stops Roam from re-activating the app that was in front before each operation. `PI_COMPUTER_USE_DELIVERY_POLICY` is a debugging input; normal policy belongs in configuration rather than individual model calls.
 
 `launch_browser` searches common platform install locations and `PATH`. Use `PI_COMPUTER_USE_CHROME_EXECUTABLE` or `PI_COMPUTER_USE_HELIUM_EXECUTABLE` for an AppImage, portable install, or any non-standard location. An explicit override is authoritative and must name an executable file.
 

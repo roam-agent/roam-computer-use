@@ -67,6 +67,9 @@ const SEAM_PATHS = new Set([
 	"src/runtime.ts",
 	// Resolves state ids against the fork-owned store and reports the ids a compaction dropped.
 	"src/bridge.ts",
+	// Asks the fork-owned CDP port policy which loopback port discovery targets, instead of
+	// staying inert until PI_COMPUTER_USE_CDP_PORT happens to be set.
+	"src/cdp.ts",
 ]);
 
 /**

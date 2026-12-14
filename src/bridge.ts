@@ -1,13 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { access } from "node:fs/promises";
+import { access, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@earendil-works/pi-coding-agent";
 // Fork overlay: a compaction prunes the observation store, so its drop message lives in roam/.
 import { compactionDropMessage } from "../roam/compaction.ts";
+import { ensureCdpPage, probeCdpPort, resolveCdpPort } from "../roam/cdp-port.ts";
 import { canRetryInForeground, outcomeAfterCheck, outcomeAfterObservedValues, prepareAction, type ActionState, type PreparedAction } from "./actions.ts";
 import { cdpClickForContext, cdpDragForContext, cdpEvaluateForContext, cdpKeypressForContext, cdpMouseForContext, cdpNavigateContext, cdpScrollForContext, cdpSnapshotForContext, cdpTabForWindow, cdpTypeFocusedForContext, cdpTypeForContext, disconnectCdp, listCdpPageContexts, type CdpConsoleEntry, type CdpPageSnapshot } from "./cdp.ts";
 import { getComputerUseConfig, isBackgroundMode, isBrowserUseEnabled, isHeadlessMode, loadComputerUseConfig } from "../roam/src/config.ts";
@@ -2226,16 +2227,56 @@ async function waitForCdpPort(port: number, signal?: AbortSignal): Promise<void>
 	throw new Error(`Managed browser did not expose CDP on port ${port} within ${MANAGED_BROWSER_READY_TIMEOUT_MS}ms.`);
 }
 
-// Side effects: starts a Pi-managed browser process, replaces any previous managed browser,
-// and sets PI_COMPUTER_USE_CDP_PORT for subsequent CDP context discovery.
+/** Removes leftover Chromium singleton files from a profile directory no live browser holds. */
+async function clearStaleProfileLocks(profileDir: string): Promise<void> {
+	for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+		await rm(path.join(profileDir, name), { force: true }).catch(() => undefined);
+	}
+}
+
+// Side effects: adopts an existing CDP endpoint on the configured port, or starts a Pi-managed
+// browser on it, and sets PI_COMPUTER_USE_CDP_PORT for subsequent CDP context discovery.
 async function performLaunchBrowser(params: LaunchBrowserParams, signal?: AbortSignal): Promise<AgentToolResult<BrowserObservationDetails>> {
 	const browser = getComputerUseConfig().managed_browser;
-	const executable = await managedBrowserExecutable(browser);
-	const port = await freeTcpPort();
 	const requestedUrl = trimOrUndefined(params.url);
 	if (requestedUrl && !/^https?:\/\//i.test(requestedUrl)) throw new Error("launch_browser.url must be an absolute HTTP(S) URL.");
 	const url = requestedUrl ?? "about:blank";
+
+	// The configured port is the contract: a browser already serving CDP there is adopted as-is,
+	// because starting a second one would fight over the same port and the user's profile.
+	const preferredPort = resolveCdpPort();
+	const probe = await probeCdpPort(preferredPort, signal);
+	if (probe.state === "cdp") {
+		if (!(await ensureCdpPage(preferredPort, url, signal))) {
+			throw new Error(`Port ${preferredPort} speaks CDP but exposes no page target that could be observed.`);
+		}
+		if (runtimeState.previousCdpPort === undefined && runtimeState.managedBrowserCdpPort === undefined) {
+			runtimeState.previousCdpPort = process.env.PI_COMPUTER_USE_CDP_PORT;
+		}
+		// A managed browser this session started on another port is replaced; one already on this
+		// port is the endpoint being reused and stays alive.
+		if (runtimeState.managedBrowser && runtimeState.managedBrowserCdpPort !== String(preferredPort)) {
+			runtimeState.managedBrowser.kill("SIGTERM");
+			runtimeState.managedBrowser = undefined;
+			runtimeState.managedBrowserCdpPort = undefined;
+		}
+		disconnectCdp();
+		process.env.PI_COMPUTER_USE_CDP_PORT = String(preferredPort);
+		// Records the adopted port so session shutdown restores the previous environment value; the
+		// adopted browser has no managed process here, so it is never killed.
+		runtimeState.managedBrowserCdpPort = String(preferredPort);
+		return await browserPageResult("launch_browser");
+	}
+
+	const executable = await managedBrowserExecutable(browser);
+	// An unrelated listener on the configured port cannot be moved, so launching falls back to a
+	// temporary port rather than failing the tool.
+	const port = probe.state === "free" ? preferredPort : await freeTcpPort();
 	const profileDir = path.join(os.tmpdir(), `pi-${browser}-cdp-${port}`);
+	// A fixed port means a fixed profile directory, so a browser that died without cleanup can
+	// leave singleton locks that stop Chrome from starting on it. Nothing listens on the port here,
+	// so the directory is provably unused and only those lock files are removed.
+	if (probe.state === "free") await clearStaleProfileLocks(profileDir);
 	disconnectCdp();
 	runtimeState.managedBrowser?.kill("SIGTERM");
 	const args = [
@@ -2266,12 +2307,17 @@ async function performLaunchBrowser(params: LaunchBrowserParams, signal?: AbortS
 		}
 		throw error;
 	}
+	return await browserPageResult("launch_browser");
+}
+
+/** Observes the first page of the active CDP endpoint, adopted or launched. */
+async function browserPageResult(tool: string): Promise<AgentToolResult<BrowserObservationDetails>> {
 	const page = (await listCdpPageContexts())[0];
-	if (!page) throw new Error("Managed browser launched without a CDP page context.");
+	if (!page) throw new Error(`No CDP page context is available on port ${resolveCdpPort()} to observe.`);
 	const resourceKey = `cdp:${page.targetId}`;
 	const scheduled = await resourceScheduler.read(resourceKey, async () => await cdpSnapshotForContext(page.contextId));
-	if (!scheduled.value) throw new Error("Managed browser page could not be observed after launch.");
-	return browserObservationResult(scheduled.value, resourceKey, scheduled.epoch, "launch_browser");
+	if (!scheduled.value) throw new Error(`The browser page on port ${resolveCdpPort()} could not be observed.`);
+	return browserObservationResult(scheduled.value, resourceKey, scheduled.epoch, tool);
 }
 
 async function performNavigateBrowser(params: NavigateBrowserParams): Promise<AgentToolResult<BrowserObservationDetails>> {

@@ -1,12 +1,14 @@
 // Minimal Chrome DevTools Protocol client.
 //
-// Opt-in: set PI_COMPUTER_USE_CDP_PORT to the --remote-debugging-port of a
-// running Chromium-family browser. When active, navigate_browser uses
-// Page.navigate (event-driven, no AppleScript) and recent console messages
-// and uncaught exceptions are attached to tool results. Everything else
-// keeps the AX/CGEvent path, so with the env var unset this module is inert.
+// A port always exists: `resolveCdpPort()` (fork overlay `roam/cdp-port.ts`)
+// reads PI_COMPUTER_USE_CDP_PORT, then the configured `cdp_port`, and defaults
+// to 9222. When a Chromium-family browser listens there, navigate_browser uses
+// Page.navigate (event-driven, no AppleScript) and recent console messages and
+// uncaught exceptions are attached to tool results. Everything else keeps the
+// AX/CGEvent path, so while nothing listens on that port this module is inert.
 
 import { randomUUID } from "node:crypto";
+import { resolveCdpPort } from "../roam/cdp-port.ts";
 import { parseLookResponse, serializeOutline, type SerializedOutline } from "./outline.ts";
 
 export interface CdpConsoleEntry {
@@ -313,11 +315,8 @@ export function disconnectCdp(): void {
 	lastConnectFailureAt = 0;
 }
 
-function cdpEnabled(): boolean {
-	const rawPort = process.env.PI_COMPUTER_USE_CDP_PORT ?? "";
-	if (!/^\d+$/.test(rawPort)) return false;
-	const port = Number(rawPort);
-	return Number.isInteger(port) && port > 0 && port <= 65535 && typeof WebSocket !== "undefined";
+export function cdpEnabled(): boolean {
+	return typeof WebSocket !== "undefined" && Number.isInteger(resolveCdpPort());
 }
 
 /**
@@ -486,11 +485,11 @@ async function cdpPageForContext(contextId: string): Promise<CdpPageTarget | und
 
 async function cdpPages(): Promise<CdpPageTarget[]> {
 	if (!cdpEnabled()) return [];
-	const port = process.env.PI_COMPUTER_USE_CDP_PORT;
+	const port = resolveCdpPort();
 	const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2_000) });
 	const targets = (await response.json()) as CdpPageTarget[];
 	return targets.filter((target) =>
-		target.type === "page" && target.webSocketDebuggerUrl && isLocalDebuggerWebSocket(target.webSocketDebuggerUrl, port),
+		target.type === "page" && target.webSocketDebuggerUrl && isLocalDebuggerWebSocket(target.webSocketDebuggerUrl, String(port)),
 	);
 }
 

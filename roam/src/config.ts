@@ -9,6 +9,8 @@ export interface ComputerUseConfig {
 	cursor_overlay: boolean;
 	activity_glow: boolean;
 	managed_browser: "helium" | "chrome";
+	/** Loopback port used for CDP discovery and for `launch_browser`. */
+	cdp_port: number;
 }
 
 export interface ComputerUseConfigSource {
@@ -32,6 +34,7 @@ const DEFAULT_CONFIG: ComputerUseConfig = {
 	cursor_overlay: true,
 	activity_glow: false,
 	managed_browser: "chrome",
+	cdp_port: 9222,
 };
 
 let activeConfig: ComputerUseConfig = { ...DEFAULT_CONFIG };
@@ -45,6 +48,13 @@ function parseBoolean(value: unknown): boolean | undefined {
 	if (["1", "true", "yes", "on", "enabled"].includes(normalized)) return true;
 	if (["0", "false", "no", "off", "disabled"].includes(normalized)) return false;
 	return undefined;
+}
+
+function parsePort(value: unknown): number | undefined {
+	const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+	if (!/^\d+$/.test(text)) return undefined;
+	const port = Number(text);
+	return Number.isInteger(port) && port > 0 && port <= 65_535 ? port : undefined;
 }
 
 function normalizePartial(raw: unknown): Partial<ComputerUseConfig> {
@@ -63,6 +73,8 @@ function normalizePartial(raw: unknown): Partial<ComputerUseConfig> {
 	if (activityGlow !== undefined) out.activity_glow = activityGlow;
 	const managedBrowser = (source as any).managed_browser;
 	if (managedBrowser === "helium" || managedBrowser === "chrome") out.managed_browser = managedBrowser;
+	const cdpPort = parsePort((source as any).cdp_port);
+	if (cdpPort !== undefined) out.cdp_port = cdpPort;
 	return out;
 }
 
@@ -74,7 +86,7 @@ function normalizePartial(raw: unknown): Partial<ComputerUseConfig> {
 function unknownOptionKeys(raw: unknown): string[] {
 	if (!raw || typeof raw !== "object") return [];
 	const source = (raw as any).computer_use && typeof (raw as any).computer_use === "object" ? (raw as any).computer_use : raw;
-	const known = new Set<string>([...BOOLEAN_CONFIG_KEYS, "managed_browser"]);
+	const known = new Set<string>([...BOOLEAN_CONFIG_KEYS, "managed_browser", "cdp_port"]);
 	return Object.keys(source as Record<string, unknown>).filter((key) => !key.startsWith("$") && key !== "computer_use" && !known.has(key));
 }
 
@@ -103,6 +115,8 @@ function readEnv(): Partial<ComputerUseConfig> {
 	if (activityGlow !== undefined) out.activity_glow = activityGlow;
 	const managedBrowser = process.env.PI_COMPUTER_USE_MANAGED_BROWSER;
 	if (managedBrowser === "helium" || managedBrowser === "chrome") out.managed_browser = managedBrowser;
+	const cdpPort = parsePort(process.env.PI_COMPUTER_USE_CDP_PORT);
+	if (cdpPort !== undefined) out.cdp_port = cdpPort;
 	return out;
 }
 
@@ -145,9 +159,14 @@ export function isBrowserUseEnabled(): boolean {
 export const BOOLEAN_CONFIG_KEYS = ["browser_use", "headless", "background", "cursor_overlay", "activity_glow"] as const;
 
 export type BooleanConfigKey = (typeof BOOLEAN_CONFIG_KEYS)[number];
-export type ConfigKey = BooleanConfigKey | "managed_browser";
+export type ConfigKey = BooleanConfigKey | "managed_browser" | "cdp_port";
 
-export type ConfigAssignment = { key: ConfigKey; value: boolean | string } | { error: string };
+export type ConfigValue = boolean | string | number;
+
+/** Every option `/computer-use <option> <value>` accepts, for usage and error text. */
+export const CONFIG_KEYS: readonly ConfigKey[] = [...BOOLEAN_CONFIG_KEYS, "managed_browser", "cdp_port"];
+
+export type ConfigAssignment = { key: ConfigKey; value: ConfigValue } | { error: string };
 
 export function projectConfigPath(cwd: string): string {
 	return path.join(cwd, ".pi", "computer-use.json");
@@ -164,8 +183,13 @@ export function parseConfigAssignment(args: string): ConfigAssignment | null {
 		if (value !== "chrome" && value !== "helium") return { error: "managed_browser must be chrome or helium." };
 		return { key, value };
 	}
+	if (key === "cdp_port") {
+		const port = parsePort(rawValue);
+		if (port === undefined) return { error: "cdp_port must be a TCP port between 1 and 65535." };
+		return { key, value: port };
+	}
 	if (!(BOOLEAN_CONFIG_KEYS as readonly string[]).includes(key)) {
-		return { error: `Unknown option \`${key}\`. Options: ${[...BOOLEAN_CONFIG_KEYS, "managed_browser"].join(", ")}.` };
+		return { error: `Unknown option \`${key}\`. Options: ${CONFIG_KEYS.join(", ")}.` };
 	}
 	const value = parseBoolean(rawValue);
 	if (value === undefined) return { error: `${key} must be on or off.` };
@@ -176,7 +200,7 @@ export function parseConfigAssignment(args: string): ConfigAssignment | null {
  * Persists one option in the project config, merging into whatever the file already holds.
  * Returns the file that was written.
  */
-export function writeProjectConfigValue(cwd: string, key: ConfigKey, value: boolean | string): string {
+export function writeProjectConfigValue(cwd: string, key: ConfigKey, value: ConfigValue): string {
 	const file = projectConfigPath(cwd);
 	let existing: Record<string, unknown> = {};
 	if (existsSync(file)) {
@@ -197,7 +221,7 @@ export function writeProjectConfigValue(cwd: string, key: ConfigKey, value: bool
 /*
 PI_DOCS_REFERENCE_BEGIN reference/configuration
 
-Configuration controls browser access, strict accessibility execution, background operation, the macOS agent cursor, and the macOS activity glow.
+Configuration controls browser access, browser automation ports, strict accessibility execution, background operation, the macOS agent cursor, and the macOS activity glow.
 
 ## Files
 
@@ -221,6 +245,7 @@ Example:
 {
   "browser_use": true,
   "managed_browser": "chrome",
+  "cdp_port": 9222,
   "headless": false,
   "background": false,
   "cursor_overlay": true,
@@ -246,7 +271,13 @@ Known browser families include Safari, Chrome and Chromium-family browsers, Fire
 
 Default: `{{config-default:managed_browser}}`
 
-Selects `"helium"` or `"chrome"` for `launch_browser`. The debugging port is always allocated internally and isn't part of the model-facing contract.
+Selects `"helium"` or `"chrome"` for `launch_browser`. The debugging port comes from [`cdp_port`](#cdp_port).
+
+### `cdp_port`
+
+Default: `{{config-default:cdp_port}}`
+
+The loopback port used for Chrome DevTools Protocol discovery and for `launch_browser`, which reuses a browser already listening there instead of starting a second one. `launch_browser` reuses the endpoint when it answers DevTools on that port, launches a managed browser on it when nothing is listening, and falls back to a temporary port only when another program holds it. Set it when `9222` is taken by something else, or to attach a session to a browser started with a different `--remote-debugging-port`.
 
 ### `headless`
 
@@ -300,18 +331,20 @@ PI_COMPUTER_USE_DELIVERY_POLICY=foreground
 PI_COMPUTER_USE_CDP_PORT=9222
 ```
 
+`PI_COMPUTER_USE_CDP_PORT` overrides `cdp_port` for one session.
+
 `PI_COMPUTER_USE_HEADLESS=1` prohibits foreground fallback. `PI_COMPUTER_USE_BACKGROUND=1` keeps actions in the background without the headless ban on input posted into the target process. `PI_COMPUTER_USE_DELIVERY_POLICY` is a debugging input; normal policy belongs in configuration rather than individual model calls.
 
 `launch_browser` searches common platform install locations and `PATH`. Use `PI_COMPUTER_USE_CHROME_EXECUTABLE` or `PI_COMPUTER_USE_HELIUM_EXECUTABLE` for an AppImage, portable install, or any non-standard location. An explicit override is authoritative and must name an executable file.
 
 ## CDP browser support
 
-`PI_COMPUTER_USE_CDP_PORT` enables Chrome DevTools Protocol support for Chromium-family browsers. Launch the browser with `--remote-debugging-port=<port>` and set this variable to the same port.
+`PI_COMPUTER_USE_CDP_PORT` points CDP discovery at a loopback port and defaults to `cdp_port` (`9222`). Launch the browser with `--remote-debugging-port=<port>` (plus the matching `PI_COMPUTER_USE_CDP_PORT` when it differs from `cdp_port`) to attach to a browser you started yourself.
 
-Use a dedicated, non-default profile with `--user-data-dir=<directory>`. Chrome 136 and later ignore remote-debugging switches for the default data directory as a security measure. `launch_browser` already creates a temporary, separate CDP profile and binds discovery to a randomly allocated loopback port.
+Use a dedicated, non-default profile with `--user-data-dir=<directory>`. Chrome 136 and later ignore remote-debugging switches for the default data directory as a security measure. `launch_browser` already creates a temporary, separate CDP profile when it starts a browser itself.
 
-When CDP is active, discovered pages participate in the same root and state system as desktop UI. `launch_browser` configures CDP automatically and returns an observed page state. `navigate_browser` and `evaluate_browser` accept only CDP browser-page states; native browser windows continue to use the normal desktop observe/act tools.
+When CDP is active, discovered pages participate in the same root and state system as desktop UI. `launch_browser` attaches to a browser already listening on the port, otherwise starts one and configures CDP automatically, and either way returns an observed page state. `navigate_browser` and `evaluate_browser` accept only CDP browser-page states; native browser windows continue to use the normal desktop observe/act tools.
 
-With the variable unset, CDP is inactive.
+Discovery always has a port now, so CDP support is active by default on `cdp_port`; it simply finds no pages while nothing listens there.
 PI_DOCS_REFERENCE_END
 */

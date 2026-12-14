@@ -25,7 +25,7 @@ import {
 	shutdownComputerUseSession,
 } from "../src/bridge.ts";
 import {
-	BOOLEAN_CONFIG_KEYS,
+	CONFIG_KEYS,
 	getComputerUseConfig,
 	getLoadedComputerUseConfig,
 	loadComputerUseConfig,
@@ -159,7 +159,8 @@ const waitForTool = defineTool({
 const launchBrowserTool = defineTool({
 	name: "launch_browser",
 	label: "Launch Browser Context",
-	description: "Launch the configured Pi-managed CDP browser and return an observed browser-page state.",
+	description:
+		"Launch the configured Pi-managed CDP browser and return an observed browser-page state. Attaches to a browser already serving DevTools on the configured `cdp_port` instead of starting a second one.",
 	promptSnippet: "Use for browser work that needs a managed CDP context.",
 	promptGuidelines: ["Prefer curl through bash when the page is directly fetchable."],
 	parameters: Type.Object({ url: Type.Optional(Type.String({ maxLength: 8192 })) }),
@@ -189,7 +190,7 @@ const COMPUTER_USE_TOOL_NAMES = new Set(COMPUTER_USE_TOOLS.map((tool) => tool.na
 
 export const COMPUTER_USE_COMMAND_NAME = "computer-use";
 
-const CONFIG_USAGE = `Usage: /${COMPUTER_USE_COMMAND_NAME} <option> <value>\nOptions: ${[...BOOLEAN_CONFIG_KEYS, "managed_browser"].join(", ")}`;
+const CONFIG_USAGE = `Usage: /${COMPUTER_USE_COMMAND_NAME} <option> <value>\nOptions: ${CONFIG_KEYS.join(", ")}`;
 
 function formatConfigStatus(): string {
 	const loaded = getLoadedComputerUseConfig();
@@ -198,6 +199,7 @@ function formatConfigStatus(): string {
 		`${ROAM_APP_NAME} configuration`,
 		`browser_use: ${loaded.config.browser_use ? "enabled" : "disabled"}`,
 		`managed_browser: ${loaded.config.managed_browser}`,
+		`cdp_port: ${loaded.config.cdp_port}` + (process.env.PI_COMPUTER_USE_CDP_PORT ? " (from PI_COMPUTER_USE_CDP_PORT)" : ""),
 		`headless: ${loaded.config.headless ? "enabled" : "disabled"}`,
 		`background: ${loaded.config.background ? "enabled" : "disabled"}`,
 		`cursor_overlay: ${loaded.config.cursor_overlay ? "enabled" : "disabled"}`,

@@ -49,7 +49,7 @@ directories fails unless it is a declared seam or a deletion whose mirrored modu
 exists under `roam/`. Fork-only modules that have no
 upstream counterpart (`identity.mjs`, `redirect.ts`, `repair.ts`,
 `host-guard.ts`, `helper-path.mjs`, `saved-state-store.ts`, `compaction.ts`,
-`bridge/`) stay at the top of `roam/`, next to the barrel `index.ts`.
+`cdp-port.ts`, `bridge/`) stay at the top of `roam/`, next to the barrel `index.ts`.
 
 ## What belongs here
 
@@ -100,6 +100,13 @@ upstream counterpart (`identity.mjs`, `redirect.ts`, `repair.ts`,
    `State '<id>' was dropped at compaction. Observe the root again.` instead of
    the generic eviction message. It hooks the post-compaction event, not
    `session_before_compact`, because that one is cancellable.
+7. **CDP port policy** (`cdp-port.ts`) — the port is a configured value, not a
+   random allocation: `9222` unless `cdp_port` (config) or
+   `PI_COMPUTER_USE_CDP_PORT` says otherwise. `launch_browser` probes it first
+   and adopts a browser already answering DevTools there, launching a managed
+   browser only when the port is free, and falling back to a temporary port only
+   when an unrelated listener holds it. `src/cdp.ts` and `src/bridge.ts` are the
+   declared seams that ask this module; the module itself owns no sockets.
 
 ## What does not belong here
 

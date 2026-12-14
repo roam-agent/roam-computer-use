@@ -15,6 +15,7 @@ export interface ComputerUseConfigSource {
 	path: string;
 	exists: boolean;
 	values?: Partial<ComputerUseConfig>;
+	unknownKeys?: string[];
 	error?: string;
 }
 
@@ -65,11 +66,24 @@ function normalizePartial(raw: unknown): Partial<ComputerUseConfig> {
 	return out;
 }
 
+/**
+ * Options a config file sets that this build does not implement. Nothing else reports them: an
+ * option added by a newer release reads as an inert key here, so a loaded build that predates the
+ * option would otherwise look enabled while behaving as if the option were absent.
+ */
+function unknownOptionKeys(raw: unknown): string[] {
+	if (!raw || typeof raw !== "object") return [];
+	const source = (raw as any).computer_use && typeof (raw as any).computer_use === "object" ? (raw as any).computer_use : raw;
+	const known = new Set<string>([...BOOLEAN_CONFIG_KEYS, "managed_browser"]);
+	return Object.keys(source as Record<string, unknown>).filter((key) => !key.startsWith("$") && key !== "computer_use" && !known.has(key));
+}
+
 function readConfigFile(filePath: string): ComputerUseConfigSource {
 	if (!existsSync(filePath)) return { path: filePath, exists: false };
 	try {
 		const parsed = JSON.parse(readFileSync(filePath, "utf-8"));
-		return { path: filePath, exists: true, values: normalizePartial(parsed) };
+		const unknownKeys = unknownOptionKeys(parsed);
+		return { path: filePath, exists: true, values: normalizePartial(parsed), ...(unknownKeys.length ? { unknownKeys } : {}) };
 	} catch (error) {
 		return { path: filePath, exists: true, error: error instanceof Error ? error.message : String(error) };
 	}
@@ -215,6 +229,8 @@ Example:
 ```
 
 Run `/computer-use` in Pi to show the active config and its source. Run `/computer-use <option> <value>` (for example `/computer-use background on`) to write that option into the project config.
+
+An option file key this build doesn't implement is reported instead of being silently ignored: `/computer-use` lists it under `Sources`, and Pi warns at session start. That happens when a newer release is installed on disk while an older build is still loaded, and the fix is to restart Pi.
 
 ## Options
 

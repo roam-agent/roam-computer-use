@@ -271,6 +271,8 @@ check("INV-17c background mode never activates the target application", () => {
 	assert(ts.includes("isHeadlessMode() || isBackgroundMode()"), "background mode does not force the background delivery policy");
 	assert(ts.includes("const foregroundPermitted = !headless && !background;") && ts.includes("canRetryInForeground(action, result.outcome, !foregroundPermitted)"), "background mode can still escalate an action to foreground delivery");
 	assert(extensionTs.includes("config.background") && extensionTs.includes("writeProjectConfigValue"), "/computer-use neither reports nor sets background mode");
+	assert(configTs.includes("unknownKeys") && configTs.includes("unknownOptionKeys(parsed)"), "configuration silently accepts options this build does not implement");
+	assert(extensionTs.includes("ignored unknown option(s)") && extensionTs.includes("restart Pi to load it"), "/computer-use does not report an option the running build ignores");
 });
 
 check("INV-18 consolidated actions and diff-first resulting views", () => {

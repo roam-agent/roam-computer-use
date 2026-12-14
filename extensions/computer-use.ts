@@ -193,6 +193,7 @@ const CONFIG_USAGE = `Usage: /${COMPUTER_USE_COMMAND_NAME} <option> <value>\nOpt
 
 function formatConfigStatus(): string {
 	const loaded = getLoadedComputerUseConfig();
+	const ignored = loaded.sources.filter((source) => source.unknownKeys?.length);
 	return [
 		`${ROAM_APP_NAME} configuration`,
 		`browser_use: ${loaded.config.browser_use ? "enabled" : "disabled"}`,
@@ -204,10 +205,21 @@ function formatConfigStatus(): string {
 		"",
 		"Sources:",
 		...loaded.sources.map((source) => `- ${source.path}: ${source.error ? `error: ${source.error}` : source.exists ? "loaded" : "not found"}`),
+		...ignored.map((source) => `- ${source.path}: ignored unknown option(s) ${source.unknownKeys!.join(", ")}`),
 		`- env overrides: ${Object.keys(loaded.env).join(", ") || "none"}`,
+		...ignoredWarning(ignored),
 		"",
 		CONFIG_USAGE,
 	].join("\n");
+}
+
+function ignoredWarning(sources: Array<{ path: string; unknownKeys?: string[] }>): string[] {
+	if (!sources.length) return [];
+	const keys = [...new Set(sources.flatMap((source) => source.unknownKeys ?? []))];
+	return [
+		"",
+		`This build does not implement ${keys.length === 1 ? "option" : "options"} ${keys.join(", ")}, so ${keys.length === 1 ? "it has" : "they have"} no effect. A newer ${ROAM_APP_NAME} is probably installed on disk; restart Pi to load it.`,
+	];
 }
 
 export default function computerUseExtension(pi: ExtensionAPI): void {
@@ -244,9 +256,11 @@ export default function computerUseExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
-		loadComputerUseConfig(ctx.cwd);
+		const loaded = loadComputerUseConfig(ctx.cwd);
 		reconstructStateFromBranch(ctx);
 		if (!ctx.hasUI) return;
+		const ignored = loaded.sources.filter((source) => source.unknownKeys?.length);
+		if (ignored.length) ctx.ui.notify(ignoredWarning(ignored).filter(Boolean).join("\n"), "warning");
 		try { await ensureComputerUseSetup(ctx); } catch (error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning"); }
 	});
 

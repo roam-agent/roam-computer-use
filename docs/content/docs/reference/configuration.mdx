@@ -38,6 +38,8 @@ Example:
 
 Run `/computer-use` in Pi to show the active config and its source. Run `/computer-use <option> <value>` (for example `/computer-use background on`) to write that option into the project config.
 
+An option file key this build doesn't implement is reported instead of being silently ignored: `/computer-use` lists it under `Sources`, and Pi warns at session start. That happens when a newer release is installed on disk while an older build is still loaded, and the fix is to restart Pi.
+
 ## Options
 
 ### `browser_use`

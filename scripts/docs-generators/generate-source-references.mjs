@@ -49,7 +49,7 @@ function applyDerivedFacts(page, body, source) {
 	if (page.key === "reference/configuration") {
 		const defaultsBlock = source.match(/const DEFAULT_CONFIG[^=]*=\s*\{([\s\S]*?)\};/)?.[1];
 		if (!defaultsBlock) throw new Error(`${page.key}: cannot extract DEFAULT_CONFIG`);
-		for (const name of ["browser_use", "managed_browser", "headless", "cursor_overlay", "activity_glow"]) {
+		for (const name of ["browser_use", "managed_browser", "headless", "background", "cursor_overlay", "activity_glow"]) {
 			const value = defaultsBlock.match(new RegExp(`\\b${name}\\s*:\\s*(true|false|"[^"]*")`))?.[1];
 			if (!value) throw new Error(`${page.key}: cannot extract default for ${name}`);
 			body = body.replaceAll(`{{config-default:${name}}}`, value);
@@ -112,7 +112,7 @@ function listFiles(directory) {
 
 function codebasePage() {
 	const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-	const modules = ["extensions", "roam", "src", "src/platform/macos", "src/platform/windows", "src/platform/linux", "native/macos", "native/windows/bridge-rs/src", "native/linux/bridge-rs/src", "scripts/docs-generators"];
+	const modules = ["extensions", "roam", "roam/src", "src", "src/platform/macos", "src/platform/windows", "src/platform/linux", "native/macos", "native/windows/bridge-rs/src", "native/linux/bridge-rs/src", "scripts/docs-generators"];
 	const sections = modules.map((directory) => {
 		const files = listFiles(directory);
 		return `### \`${directory}/\`\n\n${files.map((file) => `- [\`${file}\`](${sourceUrl(file)})`).join("\n")}`;

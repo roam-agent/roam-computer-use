@@ -24,7 +24,14 @@ import {
 	setComputerUseActivity,
 	shutdownComputerUseSession,
 } from "../src/bridge.ts";
-import { getComputerUseConfig, getLoadedComputerUseConfig, loadComputerUseConfig } from "../src/config.ts";
+import {
+	BOOLEAN_CONFIG_KEYS,
+	getComputerUseConfig,
+	getLoadedComputerUseConfig,
+	loadComputerUseConfig,
+	parseConfigAssignment,
+	writeProjectConfigValue,
+} from "../roam/src/config.ts";
 // Fork overlay: user-facing product name, so the palette and status never say upstream's name.
 import { ROAM_APP_NAME } from "../roam/index.ts";
 import { installCompactionPruning } from "../roam/compaction.ts";
@@ -180,6 +187,10 @@ const evaluateBrowserTool = defineTool({
 const COMPUTER_USE_TOOLS = [findTool, observeTool, searchUiTool, expandUiTool, inspectUiTool, actTool, readTextTool, waitForTool, launchBrowserTool, navigateBrowserTool, evaluateBrowserTool];
 const COMPUTER_USE_TOOL_NAMES = new Set(COMPUTER_USE_TOOLS.map((tool) => tool.name));
 
+export const COMPUTER_USE_COMMAND_NAME = "computer-use";
+
+const CONFIG_USAGE = `Usage: /${COMPUTER_USE_COMMAND_NAME} <option> <value>\nOptions: ${[...BOOLEAN_CONFIG_KEYS, "managed_browser"].join(", ")}`;
+
 function formatConfigStatus(): string {
 	const loaded = getLoadedComputerUseConfig();
 	return [
@@ -187,16 +198,17 @@ function formatConfigStatus(): string {
 		`browser_use: ${loaded.config.browser_use ? "enabled" : "disabled"}`,
 		`managed_browser: ${loaded.config.managed_browser}`,
 		`headless: ${loaded.config.headless ? "enabled" : "disabled"}`,
+		`background: ${loaded.config.background ? "enabled" : "disabled"}`,
 		`cursor_overlay: ${loaded.config.cursor_overlay ? "enabled" : "disabled"}`,
 		`activity_glow: ${loaded.config.activity_glow ? "enabled" : "disabled"}`,
 		"",
 		"Sources:",
 		...loaded.sources.map((source) => `- ${source.path}: ${source.error ? `error: ${source.error}` : source.exists ? "loaded" : "not found"}`),
 		`- env overrides: ${Object.keys(loaded.env).join(", ") || "none"}`,
+		"",
+		CONFIG_USAGE,
 	].join("\n");
 }
-
-export const COMPUTER_USE_COMMAND_NAME = "computer-use";
 
 export default function computerUseExtension(pi: ExtensionAPI): void {
 	let activityGlowActive = false;
@@ -204,10 +216,30 @@ export default function computerUseExtension(pi: ExtensionAPI): void {
 	for (const tool of COMPUTER_USE_TOOLS) pi.registerTool(tool);
 
 	pi.registerCommand(COMPUTER_USE_COMMAND_NAME, {
-		description: `Show ${ROAM_APP_NAME} configuration`,
-		handler: async (_args, ctx) => {
-			loadComputerUseConfig(ctx.cwd);
-			ctx.ui.notify(formatConfigStatus(), "info");
+		description: `Show or change ${ROAM_APP_NAME} configuration`,
+		handler: async (args, ctx) => {
+			const assignment = parseConfigAssignment(args);
+			if (!assignment) {
+				loadComputerUseConfig(ctx.cwd);
+				ctx.ui.notify(formatConfigStatus(), "info");
+				return;
+			}
+			if ("error" in assignment) {
+				ctx.ui.notify(`${assignment.error}\n${CONFIG_USAGE}`, "warning");
+				return;
+			}
+			let file: string;
+			try {
+				file = writeProjectConfigValue(ctx.cwd, assignment.key, assignment.value);
+			} catch (error) {
+				ctx.ui.notify(`${assignment.key} was not written: ${error instanceof Error ? error.message : String(error)}`, "warning");
+				return;
+			}
+			const loaded = loadComputerUseConfig(ctx.cwd);
+			const shown = typeof assignment.value === "string" ? assignment.value : assignment.value ? "enabled" : "disabled";
+			const overridden = Object.hasOwn(loaded.env, assignment.key);
+			const envNote = overridden ? `\nPI_COMPUTER_USE_${assignment.key.toUpperCase()} overrides the file for this session.` : "";
+			ctx.ui.notify(`${assignment.key}: ${shown} in ${file}${envNote}\n\n${formatConfigStatus()}`, overridden ? "warning" : "info");
 		},
 	});
 

@@ -2,6 +2,7 @@ import { parseLookResponse, type LookResponse } from "../../outline.ts";
 import { toBoolean, toFiniteNumber, toOptionalString } from "../coerce.ts";
 import type { ComputerUsePlatformBackend, FramePoints, HelperActResult, PlatformActRequest, PlatformApp, PlatformFocusWindowResult, PlatformFrontmostResult, PlatformObserveRequest, PlatformReadTextRequest, PlatformReadTextResponse, PlatformReadyState, PlatformRoot, PlatformRootKind, PlatformRootQuery, PlatformTarget, PlatformWaitForRequest, PlatformWaitForResponse } from "../types.ts";
 import { WINDOWS_HELPER_PROTOCOL_VERSION, windowsHelper } from "../../../roam/src/platform/windows/helper.ts";
+import { assertNoBackgroundActivation, blockedStepResult, firstBlockedStep } from "../../../roam/src/platform/windows/guard.ts";
 import { assertPlatformArchitecture } from "../architecture.ts";
 
 function normalizedProcessName(appName: string): string {
@@ -122,10 +123,19 @@ export const windowsBackend: ComputerUsePlatformBackend = {
 		return parseLookResponse(await windowsHelper.command("look", { ...request.target, baseLookId: request.baseLookId, maxDimension: request.maxDimension, readText: request.readText, scopeRef: request.scopeRef, includeImage: request.includeImage }, options));
 	},
 	async act(request: PlatformActRequest, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<HelperActResult> {
+		assertNoBackgroundActivation(request);
 		return await windowsHelper.command<HelperActResult>("act", helperAction(request), options);
 	},
 	async actBatch(requests: PlatformActRequest[], options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<HelperActResult> {
-		return await windowsHelper.command<HelperActResult>("actBatch", { actions: requests.map(helperAction) }, options);
+		// A blocked step must not cost the transaction its working prefix: run the allowed
+		// prefix, then report the refusal where the helper would have stopped.
+		const blocked = firstBlockedStep(requests);
+		if (blocked === -1) return await windowsHelper.command<HelperActResult>("actBatch", { actions: requests.map(helperAction) }, options);
+		if (blocked === 0) return blockedStepResult(requests, 0);
+		const prefix = await windowsHelper.command<HelperActResult>("actBatch", { actions: requests.slice(0, blocked).map(helperAction) }, options);
+		if (prefix.outcome !== "worked") return prefix;
+		const refusal = blockedStepResult(requests, blocked);
+		return { ...prefix, outcome: "didnt", stoppedAt: blocked, steps: [...(prefix.steps ?? []), ...(refusal.steps ?? [])] };
 	},
 	async readText(args: PlatformReadTextRequest, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<PlatformReadTextResponse> {
 		return await windowsHelper.command("uiaReadText", { ...args }, options);

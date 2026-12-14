@@ -17,7 +17,7 @@ const extensionTs = fs.readFileSync(path.join(root, "extensions/computer-use.ts"
 const macosHelperTs = fs.readFileSync(path.join(root, "roam/src/platform/macos/helper.ts"), "utf8");
 const ts = fs.readFileSync(path.join(root, "src/bridge.ts"), "utf8");
 const noteTs = fs.readFileSync(path.join(root, "src/note.ts"), "utf8");
-const configTs = fs.readFileSync(path.join(root, "src/config.ts"), "utf8");
+const configTs = fs.readFileSync(path.join(root, "roam/src/config.ts"), "utf8");
 const setupHelper = fs.readFileSync(path.join(root, "scripts/setup-helper.mjs"), "utf8");
 const macosHelperPath = fs.readFileSync(path.join(root, "roam/helper-path.mjs"), "utf8");
 // Upstream code plus the fork overlay, which mirrors the tree under roam/.
@@ -264,6 +264,13 @@ check("INV-17b macOS activity glow is configurable, headless-safe, and connectio
 	assert(activityGlowSwift.includes("window.ignoresMouseEvents = true") && activityGlowSwift.includes("window.sharingType = .readOnly"), "activity glow can accept input or is hidden from user screen recordings");
 	assert(swift.includes("SCContentFilter(desktopIndependentWindow"), "agent captures must stay per-window so the capturable activity glow cannot leak into observations");
 	assert(activityGlowSwift.includes("window.setAccessibilityElement(false)"), "activity glow can appear in accessibility discovery");
+});
+
+check("INV-17c background mode never activates the target application", () => {
+	assert(configTs.includes("background: boolean") && configTs.includes("background: false") && configTs.includes("PI_COMPUTER_USE_BACKGROUND"), "background mode config or default is incomplete");
+	assert(ts.includes("isHeadlessMode() || isBackgroundMode()"), "background mode does not force the background delivery policy");
+	assert(ts.includes("const foregroundPermitted = !headless && !background;") && ts.includes("canRetryInForeground(action, result.outcome, !foregroundPermitted)"), "background mode can still escalate an action to foreground delivery");
+	assert(extensionTs.includes("config.background") && extensionTs.includes("writeProjectConfigValue"), "/computer-use neither reports nor sets background mode");
 });
 
 check("INV-18 consolidated actions and diff-first resulting views", () => {

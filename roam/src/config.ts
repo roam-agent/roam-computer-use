@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export interface ComputerUseConfig {
 	browser_use: boolean;
 	headless: boolean;
+	background: boolean;
 	cursor_overlay: boolean;
 	activity_glow: boolean;
 	managed_browser: "helium" | "chrome";
@@ -26,6 +27,7 @@ export interface LoadedComputerUseConfig {
 const DEFAULT_CONFIG: ComputerUseConfig = {
 	browser_use: true,
 	headless: false,
+	background: false,
 	cursor_overlay: true,
 	activity_glow: false,
 	managed_browser: "chrome",
@@ -50,10 +52,12 @@ function normalizePartial(raw: unknown): Partial<ComputerUseConfig> {
 	const out: Partial<ComputerUseConfig> = {};
 	const browserUse = parseBoolean((source as any).browser_use);
 	const headless = parseBoolean((source as any).headless);
+	const background = parseBoolean((source as any).background);
 	const cursorOverlay = parseBoolean((source as any).cursor_overlay);
 	const activityGlow = parseBoolean((source as any).activity_glow);
 	if (browserUse !== undefined) out.browser_use = browserUse;
 	if (headless !== undefined) out.headless = headless;
+	if (background !== undefined) out.background = background;
 	if (cursorOverlay !== undefined) out.cursor_overlay = cursorOverlay;
 	if (activityGlow !== undefined) out.activity_glow = activityGlow;
 	const managedBrowser = (source as any).managed_browser;
@@ -75,10 +79,12 @@ function readEnv(): Partial<ComputerUseConfig> {
 	const out: Partial<ComputerUseConfig> = {};
 	const browserUse = parseBoolean(process.env.PI_COMPUTER_USE_BROWSER_USE);
 	const headless = parseBoolean(process.env.PI_COMPUTER_USE_HEADLESS);
+	const background = parseBoolean(process.env.PI_COMPUTER_USE_BACKGROUND);
 	const cursorOverlay = parseBoolean(process.env.PI_COMPUTER_USE_CURSOR_OVERLAY);
 	const activityGlow = parseBoolean(process.env.PI_COMPUTER_USE_ACTIVITY_GLOW);
 	if (browserUse !== undefined) out.browser_use = browserUse;
 	if (headless !== undefined) out.headless = headless;
+	if (background !== undefined) out.background = background;
 	if (cursorOverlay !== undefined) out.cursor_overlay = cursorOverlay;
 	if (activityGlow !== undefined) out.activity_glow = activityGlow;
 	const managedBrowser = process.env.PI_COMPUTER_USE_MANAGED_BROWSER;
@@ -114,14 +120,70 @@ export function isHeadlessMode(): boolean {
 	return activeConfig.headless;
 }
 
+export function isBackgroundMode(): boolean {
+	return activeConfig.background;
+}
+
 export function isBrowserUseEnabled(): boolean {
 	return activeConfig.browser_use;
+}
+
+export const BOOLEAN_CONFIG_KEYS = ["browser_use", "headless", "background", "cursor_overlay", "activity_glow"] as const;
+
+export type BooleanConfigKey = (typeof BOOLEAN_CONFIG_KEYS)[number];
+export type ConfigKey = BooleanConfigKey | "managed_browser";
+
+export type ConfigAssignment = { key: ConfigKey; value: boolean | string } | { error: string };
+
+export function projectConfigPath(cwd: string): string {
+	return path.join(cwd, ".pi", "computer-use.json");
+}
+
+/** One `/computer-use <option> <value>` argument, or `null` when nothing was passed. */
+export function parseConfigAssignment(args: string): ConfigAssignment | null {
+	const tokens = args.trim().split(/\s+/).filter(Boolean);
+	const [key, rawValue, extra] = tokens;
+	if (!key) return null;
+	if (!rawValue || extra) return { error: "Usage: /computer-use <option> <value>" };
+	if (key === "managed_browser") {
+		const value = rawValue.toLowerCase();
+		if (value !== "chrome" && value !== "helium") return { error: "managed_browser must be chrome or helium." };
+		return { key, value };
+	}
+	if (!(BOOLEAN_CONFIG_KEYS as readonly string[]).includes(key)) {
+		return { error: `Unknown option \`${key}\`. Options: ${[...BOOLEAN_CONFIG_KEYS, "managed_browser"].join(", ")}.` };
+	}
+	const value = parseBoolean(rawValue);
+	if (value === undefined) return { error: `${key} must be on or off.` };
+	return { key: key as BooleanConfigKey, value };
+}
+
+/**
+ * Persists one option in the project config, merging into whatever the file already holds.
+ * Returns the file that was written.
+ */
+export function writeProjectConfigValue(cwd: string, key: ConfigKey, value: boolean | string): string {
+	const file = projectConfigPath(cwd);
+	let existing: Record<string, unknown> = {};
+	if (existsSync(file)) {
+		const raw = readFileSync(file, "utf-8");
+		const parsed: unknown = raw.trim() ? JSON.parse(raw) : {};
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(`${file} must contain a JSON object.`);
+		existing = parsed as Record<string, unknown>;
+	}
+	const wrapped = existing.computer_use && typeof existing.computer_use === "object" && !Array.isArray(existing.computer_use);
+	const next = wrapped
+		? { ...existing, computer_use: { ...(existing.computer_use as Record<string, unknown>), [key]: value } }
+		: { ...existing, [key]: value };
+	mkdirSync(path.dirname(file), { recursive: true });
+	writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+	return file;
 }
 
 /*
 PI_DOCS_REFERENCE_BEGIN reference/configuration
 
-Configuration controls browser access, strict accessibility execution, the macOS agent cursor, and the macOS activity glow.
+Configuration controls browser access, strict accessibility execution, background operation, the macOS agent cursor, and the macOS activity glow.
 
 ## Files
 
@@ -146,12 +208,13 @@ Example:
   "browser_use": true,
   "managed_browser": "chrome",
   "headless": false,
+  "background": false,
   "cursor_overlay": true,
   "activity_glow": true
 }
 ```
 
-Run `/computer-use` in Pi to show the active config and its source.
+Run `/computer-use` in Pi to show the active config and its source. Run `/computer-use <option> <value>` (for example `/computer-use background on`) to write that option into the project config.
 
 ## Options
 
@@ -174,6 +237,16 @@ Selects `"helium"` or `"chrome"` for `launch_browser`. The debugging port is alw
 Default: `{{config-default:headless}}`
 
 When `true`, actions must remain in the background. Raw pointer events, raw keyboard events, foreground focus fallback, cursor takeover, the agent cursor overlay, and the activity glow are blocked. On macOS, actions that would need synthesized pointer or keyboard input, including every `typeText` and `keypress`, fail with `foreground_required` ([macOS reference](./platforms/macos/actions.mdx#headless-policy)). When `false` (the default), Pi prefers verified semantic activation when it is credible, preserves the focus established by editable clicks for dependent keyboard input, and may retry keyboard input in the foreground when a background attempt conclusively produced no value change. Ambiguous pointer actions are never replayed blindly.
+
+### `background`
+
+Default: `{{config-default:background}}`
+
+When `true`, actions are delivered without taking focus: the target app is never activated, so the window you're using stays in front and keeps the keyboard. Semantic accessibility actions keep working, and so does input posted directly into the target process where the platform supports it (macOS posts pointer and keyboard events to the target process instead of the physical input stream). Foreground delivery, activation, physical input, focus reassignment, and the foreground keyboard retry are all disabled for the whole session.
+
+Actions that only work through physical input fail closed with `foreground_required` instead of escalating: raw pointer and keyboard events on Windows and Linux, and web content or text fields that need real pointer focus on macOS ([macOS reference](./platforms/macos/actions.mdx#headless-policy)). On Windows, the UI Automation path (`press`, `setText`, and scroll patterns on refs) still runs, and a coordinate target or a raw-input action is refused before the helper would have raised the window. When a task genuinely needs the target app in front, turn the setting off with `/computer-use background off`.
+
+`headless: true` wins over this setting and is stricter: it drops the pid-delivered keyboard and pointer input as well, so every `typeText` and `keypress` fails.
 
 ### `cursor_overlay`
 
@@ -200,6 +273,8 @@ PI_COMPUTER_USE_CHROME_EXECUTABLE=/absolute/path/to/chrome
 PI_COMPUTER_USE_HELIUM_EXECUTABLE=/absolute/path/to/helium
 PI_COMPUTER_USE_HEADLESS=0
 PI_COMPUTER_USE_HEADLESS=1
+PI_COMPUTER_USE_BACKGROUND=0
+PI_COMPUTER_USE_BACKGROUND=1
 PI_COMPUTER_USE_CURSOR_OVERLAY=0
 PI_COMPUTER_USE_CURSOR_OVERLAY=1
 PI_COMPUTER_USE_ACTIVITY_GLOW=0
@@ -209,7 +284,7 @@ PI_COMPUTER_USE_DELIVERY_POLICY=foreground
 PI_COMPUTER_USE_CDP_PORT=9222
 ```
 
-`PI_COMPUTER_USE_HEADLESS=1` prohibits foreground fallback. `PI_COMPUTER_USE_DELIVERY_POLICY` is a debugging input; normal policy belongs in configuration rather than individual model calls.
+`PI_COMPUTER_USE_HEADLESS=1` prohibits foreground fallback. `PI_COMPUTER_USE_BACKGROUND=1` keeps actions in the background without the headless ban on input posted into the target process. `PI_COMPUTER_USE_DELIVERY_POLICY` is a debugging input; normal policy belongs in configuration rather than individual model calls.
 
 `launch_browser` searches common platform install locations and `PATH`. Use `PI_COMPUTER_USE_CHROME_EXECUTABLE` or `PI_COMPUTER_USE_HELIUM_EXECUTABLE` for an AppImage, portable install, or any non-standard location. An explicit override is authoritative and must name an executable file.
 

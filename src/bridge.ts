@@ -10,7 +10,7 @@ import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from 
 import { compactionDropMessage } from "../roam/compaction.ts";
 import { canRetryInForeground, outcomeAfterCheck, outcomeAfterObservedValues, prepareAction, type ActionState, type PreparedAction } from "./actions.ts";
 import { cdpClickForContext, cdpDragForContext, cdpEvaluateForContext, cdpKeypressForContext, cdpMouseForContext, cdpNavigateContext, cdpScrollForContext, cdpSnapshotForContext, cdpTabForWindow, cdpTypeFocusedForContext, cdpTypeForContext, disconnectCdp, listCdpPageContexts, type CdpConsoleEntry, type CdpPageSnapshot } from "./cdp.ts";
-import { getComputerUseConfig, isBrowserUseEnabled, isHeadlessMode, loadComputerUseConfig } from "./config.ts";
+import { getComputerUseConfig, isBackgroundMode, isBrowserUseEnabled, isHeadlessMode, loadComputerUseConfig } from "../roam/src/config.ts";
 import { normalizeFindParams } from "./find-params.ts";
 import { noteAfterAct, noteFromLook, noteRegionKeyForRef, renderNote, type WindowNote } from "./note.ts";
 import { controlLine, foldToBudget, graftScopedOutline, nodeByRef, outlineNodeLabel, outlineNodePath, rankedTextMatch, renderInteractiveControls, restoreOutline, searchOutline, searchOutlineRanked, serializeOutline, serializeOutlineNodeShallow, serializeOutlineSearchMatch, type LookResponse, type Outline, type OutlineChange, type OutlineDiff, type OutlineNode, type OutlineSearchMatch, type SerializedOutline, type SerializedOutlineNode, type SerializedOutlineSearchMatch } from "./outline.ts";
@@ -381,7 +381,7 @@ function currentRuntimeMode(): ExecutionVariant {
 }
 
 function currentDeliveryPolicy(): DeliveryPolicy {
-	if (isHeadlessMode()) return "background";
+	if (isHeadlessMode() || isBackgroundMode()) return "background";
 	const value = (process.env.PI_COMPUTER_USE_DELIVERY_POLICY ?? process.env.PI_COMPUTER_USE_EVENT_DELIVERY ?? "default").toLowerCase();
 	return value === "background" || value === "pid" ? "background" : value === "foreground" || value === "hid" ? "foreground" : value === "ax_only" || value === "ax-only" ? "ax_only" : "default";
 }
@@ -1199,8 +1199,10 @@ async function helperAct(
 	target: ResolvedTarget,
 	action: NativePreparedAction,
 	headless: boolean,
+	background: boolean,
 	signal?: AbortSignal,
 ): Promise<ExecutionTrace> {
+	const foregroundPermitted = !headless && !background;
 	const checked = (candidate: HelperActResult): HelperActResult => {
 		if (!candidate || !["worked", "didnt", "unknown"].includes(candidate.outcome)) {
 			throw new Error("Helper act returned an invalid result without an outcome.");
@@ -1209,7 +1211,7 @@ async function helperAct(
 	};
 	const textTimeout = "text" in action.params ? action.params.text.length * 25 + 4_000 : COMMAND_TIMEOUT_MS;
 	const timeoutMs = Math.max(COMMAND_TIMEOUT_MS, textTimeout);
-	if ((action.usesCurrentFocus || action.needsForeground) && !headless) {
+	if ((action.usesCurrentFocus || action.needsForeground) && foregroundPermitted) {
 		const foreground = checked(await currentPlatformBackend.act(helperActRequest(target, action, "foreground"), { signal, timeoutMs }));
 		const trace = executionTraceFromAct(foreground, "foreground");
 		trace.backgroundFirst = false;
@@ -1218,7 +1220,7 @@ async function helperAct(
 	try {
 		const initialPolicy = headless ? "ax_only" : "background";
 		const result = checked(await currentPlatformBackend.act(helperActRequest(target, action, initialPolicy), { signal, timeoutMs }));
-		if (canRetryInForeground(action, result.outcome, headless)) {
+		if (canRetryInForeground(action, result.outcome, !foregroundPermitted)) {
 			const foreground = checked(await currentPlatformBackend.act(helperActRequest(target, action, "foreground"), { signal, timeoutMs }));
 			const trace = executionTraceFromAct(foreground, "foreground");
 			trace.backgroundFirst = true;
@@ -1229,10 +1231,20 @@ async function helperAct(
 		}
 		const trace = executionTraceFromAct(result, "background");
 		trace.backgroundFirst = true;
+		if (background && trace.outcome === "didnt" && trace.error?.code === "foreground_required") {
+			trace.error = { ...trace.error, message: backgroundRefusal(trace.error.message ?? "Foreground delivery is required for this action") };
+		}
 		return trace;
 	} catch (error) {
 		const code = (error as Error & { code?: string })?.code;
-		if (code !== "foreground_required" || headless) throw error;
+		if (code !== "foreground_required" || !foregroundPermitted) {
+			if (background && code === "foreground_required") {
+				const refusal = new Error(backgroundRefusal(error instanceof Error ? error.message : String(error))) as Error & { code?: string };
+				refusal.code = code;
+				throw refusal;
+			}
+			throw error;
+		}
 		const foreground = checked(await currentPlatformBackend.act(helperActRequest(target, action, "foreground"), { signal, timeoutMs }));
 		const trace = executionTraceFromAct(foreground, "foreground");
 		trace.backgroundFirst = true;
@@ -1241,6 +1253,11 @@ async function helperAct(
 		trace.backgroundAttempt = { outcome: "foreground_required", reason: error instanceof Error ? error.message : String(error) };
 		return trace;
 	}
+}
+
+function backgroundRefusal(message: string): string {
+	const hint = " Background mode is enabled (`background: true`), so this action stays in the background and never activates the target app. Run `/computer-use background off` when it has to come to the front.";
+	return message.endsWith(".") ? `${message}${hint}` : `${message}.${hint}`;
 }
 
 function helperActRequest(target: ResolvedTarget, action: NativePreparedAction, policy = currentDeliveryPolicy()): PlatformActRequest {
@@ -1811,20 +1828,20 @@ function prepareUiAction(action: UiAction, state: ActionState, look: LookRespons
 	});
 }
 
-async function dispatchUiAction(action: UiAction, target: ResolvedTarget, look: LookResponse, headless: boolean, state: ActionState, signal?: AbortSignal): Promise<ExecutionTrace> {
+async function dispatchUiAction(action: UiAction, target: ResolvedTarget, look: LookResponse, headless: boolean, background: boolean, state: ActionState, signal?: AbortSignal): Promise<ExecutionTrace> {
 	const prepared = prepareUiAction(action, state, look, headless);
 	if (prepared.action === "wait") {
 		await sleep(prepared.params.ms, signal);
 		return executionTrace("wait", "stealth", { outcome: "worked" });
 	}
-	const trace = await helperAct(target, prepared, headless, signal);
-	if (!headless && (prepared.establishesFocus || (prepared.action === "click" && "x" in prepared.target))) {
+	const trace = await helperAct(target, prepared, headless, background, signal);
+	if (!headless && !background && (prepared.establishesFocus || (prepared.action === "click" && "x" in prepared.target))) {
 		state.currentFocus = true;
 	}
 	return trace;
 }
 
-async function dispatchUiTransaction(actions: UiAction[], target: ResolvedTarget, look: LookResponse, headless: boolean, signal?: AbortSignal): Promise<ExecutionTrace> {
+async function dispatchUiTransaction(actions: UiAction[], target: ResolvedTarget, look: LookResponse, headless: boolean, background: boolean, signal?: AbortSignal): Promise<ExecutionTrace> {
 	// Strict-headless batches have one immutable delivery class. When foreground
 	// fallback is permitted, decide independently per action so a completed
 	// background prefix is never replayed as part of a foreground batch.
@@ -1845,7 +1862,7 @@ async function dispatchUiTransaction(actions: UiAction[], target: ResolvedTarget
 	const steps: ExecutionTrace[] = [];
 	const actionState: ActionState = { currentFocus: false };
 	for (const action of actions) {
-		const step = await dispatchUiAction(action, target, look, headless, actionState, signal);
+		const step = await dispatchUiAction(action, target, look, headless, background, actionState, signal);
 		steps.push(step);
 		if (step.outcome === "didnt") break;
 	}
@@ -1982,7 +1999,8 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 	const noteBefore = state.currentNote;
 	return await withWindowWriteLock(target, async () => {
 		const headless = getComputerUseConfig().headless;
-		const execution = await dispatchUiTransaction(actions, target, look, headless, signal);
+		const background = getComputerUseConfig().background;
+		const execution = await dispatchUiTransaction(actions, target, look, headless, background, signal);
 		const executedActions = actions.slice(0, execution.actionCount ?? actions.length);
 		try {
 			if (condition) {

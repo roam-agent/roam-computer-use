@@ -266,11 +266,13 @@ check("INV-17b macOS activity glow is configurable, headless-safe, and connectio
 	assert(activityGlowSwift.includes("window.setAccessibilityElement(false)"), "activity glow can appear in accessibility discovery");
 });
 
-check("INV-17c background mode never activates the target application", () => {
-	assert(configTs.includes("background: boolean") && configTs.includes("background: false") && configTs.includes("PI_COMPUTER_USE_BACKGROUND"), "background mode config or default is incomplete");
-	assert(ts.includes("isHeadlessMode() || isBackgroundMode()"), "background mode does not force the background delivery policy");
-	assert(ts.includes("const foregroundPermitted = !headless && !background;") && ts.includes("canRetryInForeground(action, result.outcome, !foregroundPermitted)"), "background mode can still escalate an action to foreground delivery");
-	assert(extensionTs.includes("config.background") && extensionTs.includes("writeProjectConfigValue"), "/computer-use neither reports nor sets background mode");
+check("INV-17c headless mode never activates the target application", () => {
+	assert(!configTs.includes("background: boolean") && !configTs.includes("PI_COMPUTER_USE_BACKGROUND"), "the removed background option is still configurable");
+	assert(configTs.includes("headless: boolean") && configTs.includes("headless: false") && configTs.includes("PI_COMPUTER_USE_HEADLESS"), "headless config or default is incomplete");
+	assert(ts.includes("if (isHeadlessMode()) return \"background\";"), "headless mode does not force the background delivery policy");
+	assert(ts.includes("const foregroundPermitted = !headless;") && ts.includes("canRetryInForeground(action, result.outcome, !foregroundPermitted)"), "headless mode can still escalate an action to foreground delivery");
+	assert(!ts.includes("isBackgroundMode") && !extensionTs.includes("config.background"), "a removed background option is still read at runtime");
+	assert(extensionTs.includes("config.headless") && extensionTs.includes("writeProjectConfigValue"), "/computer-use neither reports nor sets headless mode");
 	assert(configTs.includes("unknownKeys") && configTs.includes("unknownOptionKeys(parsed)"), "configuration silently accepts options this build does not implement");
 	assert(extensionTs.includes("ignored unknown option(s)") && extensionTs.includes("restart Pi to load it"), "/computer-use does not report an option the running build ignores");
 });

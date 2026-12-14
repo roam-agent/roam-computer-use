@@ -201,7 +201,6 @@ function formatConfigStatus(): string {
 		`managed_browser: ${loaded.config.managed_browser}`,
 		`cdp_port: ${loaded.config.cdp_port}` + (process.env.PI_COMPUTER_USE_CDP_PORT ? " (from PI_COMPUTER_USE_CDP_PORT)" : ""),
 		`headless: ${loaded.config.headless ? "enabled" : "disabled"}`,
-		`background: ${loaded.config.background ? "enabled" : "disabled"}`,
 		`restore_focus: ${loaded.config.restore_focus ? "enabled" : "disabled"}`,
 		`cursor_overlay: ${loaded.config.cursor_overlay ? "enabled" : "disabled"}`,
 		`activity_glow: ${loaded.config.activity_glow ? "enabled" : "disabled"}`,

@@ -19,6 +19,7 @@ import {
 	executeReadText,
 	executeSearchUi,
 	executeWaitFor,
+	finishDesktopFocusRestore,
 	pruneStatesForCompaction,
 	reconstructStateFromBranch,
 	setComputerUseActivity,
@@ -34,6 +35,7 @@ import {
 } from "../roam/src/config.ts";
 // Fork overlay: user-facing product name, so the palette and status never say upstream's name.
 import { ROAM_APP_NAME } from "../roam/index.ts";
+import { focusRestoreLine } from "../roam/src/focus-restore.ts";
 import { installCompactionPruning } from "../roam/compaction.ts";
 
 const stateId = Type.String({ description: "Required state id owning every @e ref used by this operation" });
@@ -226,6 +228,8 @@ function ignoredWarning(sources: Array<{ path: string; unknownKeys?: string[] }>
 
 export default function computerUseExtension(pi: ExtensionAPI): void {
 	let activityGlowActive = false;
+	// The session's UI hook, kept so the end-of-run focus restore can say what happened.
+	let notifyFocus: ((text: string, level?: "info" | "warning") => void) | undefined;
 
 	for (const tool of COMPUTER_USE_TOOLS) pi.registerTool(tool);
 
@@ -260,6 +264,7 @@ export default function computerUseExtension(pi: ExtensionAPI): void {
 	pi.on("session_start", async (_event, ctx) => {
 		const loaded = loadComputerUseConfig(ctx.cwd);
 		reconstructStateFromBranch(ctx);
+		if (ctx.hasUI) notifyFocus = (text, level) => ctx.ui.notify(text, level);
 		if (!ctx.hasUI) return;
 		const ignored = loaded.sources.filter((source) => source.unknownKeys?.length);
 		if (ignored.length) ctx.ui.notify(ignoredWarning(ignored).filter(Boolean).join("\n"), "warning");
@@ -274,9 +279,18 @@ export default function computerUseExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("agent_end", async () => {
-		if (!activityGlowActive) return;
-		activityGlowActive = false;
-		try { await setComputerUseActivity(false); } catch {}
+		if (activityGlowActive) {
+			activityGlowActive = false;
+			try { await setComputerUseActivity(false); } catch {}
+		}
+		// The run is over. An app that raises itself on input cannot be stopped from outside, so the app
+		// the user asked from is put back in front here — once, after the last action, not between steps.
+		try {
+			const line = focusRestoreLine(await finishDesktopFocusRestore());
+			if (line) notifyFocus?.(`Focus: ${line}`, "info");
+		} catch (error) {
+			notifyFocus?.(`Focus: could not bring the app you were in back — ${error instanceof Error ? error.message : String(error)}`, "warning");
+		}
 	});
 
 	installCompactionPruning(pi, pruneStatesForCompaction);

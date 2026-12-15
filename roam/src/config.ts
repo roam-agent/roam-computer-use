@@ -290,14 +290,15 @@ When `true`, actions must remain in the background. Raw pointer events, raw keyb
 
 Default: `{{config-default:restore_focus}}`
 
-When `true`, an operation that makes the target app raise itself to the front leaves the app that was in front before the operation back in front once the operation finishes.
+When `true`, an operation that makes the target app raise itself to the front puts the app you asked from — the app hosting the session, Roam — back in front once the operations finish.
 
-Some apps raise themselves as soon as they receive input, and the raise happens inside the app, so nothing outside it can prevent it. Electron and VS Code-style apps are the common case: a posted click or a focus change inside the web content activates the app. Instead of fighting it, Roam records which app is frontmost before an action runs and re-activates that app afterwards, along with its window, so the app you were working in keeps the keyboard.
+Some apps raise themselves as soon as they receive input, and the raise happens inside the app, so nothing outside it can prevent it. Electron and VS Code-style apps are the common case: a posted click or a focus change inside the web content activates the app. Instead of fighting it step by step, Roam records which apps a run operates on and re-activates the app the user asked from when that run ends, so multi-step work stays usable while it happens and the keyboard comes back to you afterwards.
 
-- The restore only runs when the operation actually displaced focus, so a session that stays in the background never re-activates anything.
-- The restore is skipped when the app in front before the operation is the target itself: nothing was displaced, and the target stays where it is.
-- The activation request is verified by reading the frontmost app again, and retried once when the window server ignored it. The result of an action reports `Focus: <app> is back in front` when the restore worked, and `Focus: could not restore <app> — <reason>` when it did not, so a restore that silently does nothing is never mistaken for one that was not asked for.
-- Failures to capture or restore focus never fail the action; the operation's result is reported as usual.
+- The restore happens once, at the end of the run — not after every action, which would push the target app to the back between steps.
+- The restore only runs when the run actually operated on another app, so a session that never left the background activates nothing.
+- The app the user moved to is left alone: when the frontmost app is one this run never touched, the user's own choice wins over the restore.
+- The activation request is verified by reading the frontmost app again, and retried once when the window server ignored it. The restore reports `Focus: <app> is back in front.` when it worked and `Focus: could not bring <app> back — <reason>.` when it did not, so a restore that silently does nothing is never mistaken for one that was not asked for.
+- Failures to identify or re-activate the app never fail the operations; the actions report as usual and the focus result is reported separately.
 
 Set it to `false` when the target app should stay in front after each operation, for example while you watch the agent work in that app.
 

@@ -1,21 +1,27 @@
 #!/usr/bin/env node
-// `restore_focus` must put the app that was in front back in front after an operation.
+// `restore_focus` must put the app the user asked from back in front when the operations finish.
 //
 // An Electron or VS Code-style app activates itself as soon as its content receives input, and that
 // raise happens inside the app: nothing outside can prevent it. The policy in
-// `roam/src/focus-restore.ts` records the frontmost app before a desktop transaction and re-activates
-// it afterwards — verifying the result, because an activation request the window server ignored is
-// indistinguishable from no request at all. This checks the policy decisions and that `src/bridge.ts`
-// still wires them around the transaction, so a refactor cannot quietly drop the promise.
+// `roam/src/focus-restore.ts` therefore remembers the apps a run operates on and re-activates the app
+// that hosts the session once the run ends — verifying the result, because an activation request the
+// window server ignored is indistinguishable from no request at all. Restoring after every action
+// would instead push the target app to the back between steps. This checks the policy decisions and
+// that `src/bridge.ts` / `extensions/computer-use.ts` still wire them around a run, so a refactor
+// cannot quietly drop the promise.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createFocusRestorePolicy } from "../roam/src/focus-restore.ts";
+import { createFocusRestorePolicy, focusRestoreLine } from "../roam/src/focus-restore.ts";
 
-function harness({ enabled = true, frontmost = [], activation = true, probeFails = false } = {}) {
+const HOST = { pid: 7, appName: "Roam", bundleId: "io.github.roam-agent.roam-desktop" };
+const TARGET = { pid: 99, appName: "Code" };
+
+function harness({ enabled = true, frontmost = [], activation = true, probeFails = false, host = HOST } = {}) {
 	const state = { frontmost: [...frontmost], activated: [], waits: 0 };
 	const restore = createFocusRestorePolicy({
 		enabled: () => enabled,
+		resolveHost: async () => host,
 		readFrontmost: async () => {
 			if (probeFails) throw new Error("probe unavailable");
 			return state.frontmost.length ? state.frontmost.shift() : undefined;
@@ -31,79 +37,78 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 	return { state, restore };
 }
 
-// The frontmost app is captured before the operation, with the window that can be raised again.
+// A run that never touched another app has nothing to undo — and must not probe at all.
 {
-	const { state, restore } = harness({
-		frontmost: [{ pid: 7, appName: "Roam", windowTitle: "Roam", windowRef: "w14", windowId: 79908 }],
-	});
-	const snapshot = await restore.capture();
-	assert.deepEqual(snapshot, { pid: 7, appName: "Roam", windowTitle: "Roam", windowRef: "w14", windowId: 79908 });
+	const { state, restore } = harness({ frontmost: [{ pid: 7, appName: "Roam" }] });
+	assert.equal(await restore.finishRun(), undefined);
+	assert.deepEqual(state.frontmost.length, 1, "an idle run must not read the frontmost app");
 	assert.deepEqual(state.activated, []);
 }
 
-// A displaced app is put back in front, and the report says so.
+// The app the run operated on is still in front: the session app is put back and the report says so.
 {
 	const { state, restore } = harness({
-		frontmost: [
-			{ pid: 7, appName: "Roam", windowTitle: "Roam" },
-			{ pid: 99, appName: "Code" },
-			{ pid: 7, appName: "Roam" },
-		],
+		frontmost: [TARGET, HOST],
 	});
-	const snapshot = await restore.capture();
-	const report = await restore.settle(snapshot);
+	restore.noteTarget(TARGET.pid);
+	const report = await restore.finishRun();
 	assert.equal(report.outcome, "restored");
 	assert.equal(report.appName, "Roam");
 	assert.equal(report.attempts, 1);
-	assert.deepEqual(state.activated, [{ pid: 7, appName: "Roam", windowTitle: "Roam" }]);
+	assert.deepEqual(state.activated, [HOST]);
+	assert.equal(focusRestoreLine(report), "Roam is back in front.");
 }
 
-// The operation left the frontmost app alone: nothing is re-activated.
+// The session app is already in front: nothing is re-activated.
 {
-	const { state, restore } = harness({
-		frontmost: [
-			{ pid: 7, appName: "Roam" },
-			{ pid: 7, appName: "Roam" },
-		],
-	});
-	const snapshot = await restore.capture();
-	assert.equal((await restore.settle(snapshot)).outcome, "kept");
+	const { state, restore } = harness({ frontmost: [HOST] });
+	restore.noteTarget(TARGET.pid);
+	assert.equal((await restore.finishRun()).outcome, "kept");
+	assert.deepEqual(state.activated, []);
+	assert.equal(focusRestoreLine({ outcome: "kept", attempts: 0 }), undefined, "a no-op restore must stay quiet");
+}
+
+// The user moved to an app this run never operated: their choice wins over the restore.
+{
+	const { state, restore } = harness({ frontmost: [{ pid: 1234, appName: "Safari" }] });
+	restore.noteTarget(TARGET.pid);
+	const report = await restore.finishRun();
+	assert.equal(report.outcome, "kept");
+	assert.equal(report.frontAppName, "Safari");
+	assert.deepEqual(state.activated, [], "an app the run never touched must not be displaced");
+}
+
+// A run that operated on the session app itself has nothing to restore.
+{
+	const { state, restore } = harness({ frontmost: [HOST] });
+	restore.noteTarget(HOST.pid);
+	assert.equal(await restore.finishRun(), undefined);
 	assert.deepEqual(state.activated, []);
 }
 
-// Disabled policy never probes and never activates.
+// A disabled policy never activates, and says so when it was asked about a run that did operate.
 {
-	const { state, restore } = harness({
-		enabled: false,
-		frontmost: [
-			{ pid: 7, appName: "Roam" },
-			{ pid: 99, appName: "Code" },
-		],
-	});
-	assert.equal(await restore.capture(), undefined);
-	assert.equal((await restore.settle(undefined)).outcome, "disabled");
+	const { state, restore } = harness({ enabled: false, frontmost: [TARGET, HOST] });
+	restore.noteTarget(TARGET.pid);
+	assert.equal((await restore.finishRun()).outcome, "disabled");
 	assert.deepEqual(state.activated, []);
 }
 
-// A probe that fails degrades to no restore instead of failing the operation.
+// A probe that fails degrades to a reported failure instead of throwing.
 {
 	const { restore } = harness({ probeFails: true });
-	assert.equal(await restore.capture(), undefined);
+	restore.noteTarget(TARGET.pid);
+	const report = await restore.finishRun();
+	assert.equal(report.outcome, "unavailable");
+	assert.match(report.reason ?? "", /frontmost probe failed/);
 }
 
 // An activation that the app accepted is not trusted on its own: the frontmost app is re-read, and a
 // second request is made when the first one did not take effect.
 {
-	const { state, restore } = harness({
-		frontmost: [
-			{ pid: 7, appName: "Roam" },
-			{ pid: 99, appName: "Code" },
-			{ pid: 99, appName: "Code" },
-			{ pid: 7, appName: "Roam" },
-		],
-	});
-	const snapshot = await restore.capture();
-	const report = await restore.settle(snapshot);
+	const { state, restore } = harness({ frontmost: [TARGET, TARGET, HOST] });
+	restore.noteTarget(TARGET.pid);
+	const report = await restore.finishRun();
 	assert.equal(report.outcome, "restored");
 	assert.equal(report.attempts, 2, "a restore that did not take effect must be retried");
 	assert.equal(state.activated.length, 2);
@@ -111,37 +116,43 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 
 // An activation the window server ignored is reported as unavailable, with the app still in front.
 {
-	const { restore } = harness({
-		frontmost: [{ pid: 7, appName: "Roam" }, { pid: 99, appName: "Code" }, { pid: 99, appName: "Code" }, { pid: 99, appName: "Code" }],
-		activation: false,
-	});
-	const snapshot = await restore.capture();
-	const report = await restore.settle(snapshot);
+	const { restore } = harness({ frontmost: [TARGET, TARGET, TARGET], activation: false });
+	restore.noteTarget(TARGET.pid);
+	const report = await restore.finishRun();
 	assert.equal(report.outcome, "unavailable");
 	assert.equal(report.frontAppName, "Code");
 	assert.match(report.reason ?? "", /refused/);
+	assert.match(focusRestoreLine(report) ?? "", /could not bring Roam back/);
 }
 
-// The transaction seam captures before dispatch, settles after it, and reports the outcome.
+// The session app is resolved from the host bundle, not from whatever is frontmost when a step begins.
+const platform = readFileSync(new URL("../roam/src/platform/macos/focus-restore.ts", import.meta.url), "utf8");
+assert.match(platform, /hostAppBundle\(process\.execPath\)/, "the restore target is not the app hosting the session");
+assert.match(platform, /__CFBundleIdentifier/, "the host bundle identifier is not used to identify the session app");
+assert.match(platform, /result\.frontmostPid === target\.pid/, "an activation request is trusted without verification");
+
+// The transaction seam records what the run operates on, and the run end performs the restore.
 const bridge = readFileSync(new URL("../src/bridge.ts", import.meta.url), "utf8");
 assert.match(
 	bridge,
-	/const focusBefore = await desktopFocusRestore\.capture\(signal\)/,
-	"a desktop transaction no longer captures the frontmost app",
+	/desktopFocusRestore\.noteTarget\(target\.pid\)/,
+	"a desktop transaction no longer records the app it operates on",
 );
-assert.match(
+assert.match(bridge, /export async function finishDesktopFocusRestore/, "the run end has no way to restore focus");
+assert.doesNotMatch(
 	bridge,
-	/const focusReport = await desktopFocusRestore\.settle\(focusBefore\);\n\tif \(failure\) throw failure;\n\treturn withFocusReport\(/,
-	"a desktop transaction must settle focus — including after a failed transaction — and report it",
+	/desktopFocusRestore\.settle\(/,
+	"focus is restored per transaction again, which pushes the target app to the back mid-run",
 );
-assert.match(bridge, /report\.outcome === "unavailable"/, "an unrestorable focus must be reported, not swallowed");
+const extension = readFileSync(new URL("../extensions/computer-use.ts", import.meta.url), "utf8");
+assert.match(extension, /finishDesktopFocusRestore\(\)/, "the end of a run does not restore focus");
+assert.match(extension, /focusRestoreLine\(/, "the end of a run does not report the restore");
 
 // The option is a real configuration option that `/computer-use` reports.
 const config = readFileSync(new URL("../roam/src/config.ts", import.meta.url), "utf8");
 assert.match(config, /restore_focus: boolean;/, "restore_focus is not a configuration option");
 assert.match(config, /\trestore_focus: true,/, "restore_focus should default to on");
 assert.match(config, /PI_COMPUTER_USE_RESTORE_FOCUS/, "restore_focus has no environment override");
-const extension = readFileSync(new URL("../extensions/computer-use.ts", import.meta.url), "utf8");
 assert.match(extension, /restore_focus: \$\{/, "/computer-use no longer reports restore_focus");
 
 console.log("focus restore: ok");

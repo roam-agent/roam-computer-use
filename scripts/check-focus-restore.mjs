@@ -14,6 +14,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createFocusRestorePolicy, focusRestoreLine } from "../roam/src/focus-restore.ts";
 
+// Diagnostics must not write to the real log while the policy decisions are being checked.
+process.env.PI_COMPUTER_USE_FOCUS_LOG = "0";
+
 const HOST = { pid: 7, appName: "Roam", bundleId: "io.github.roam-agent.roam-desktop" };
 const TARGET = { pid: 99, appName: "Code" };
 
@@ -50,7 +53,7 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 	const { state, restore } = harness({
 		frontmost: [TARGET, HOST],
 	});
-	restore.noteTarget(TARGET.pid);
+	restore.noteTarget(TARGET);
 	const report = await restore.finishRun();
 	assert.equal(report.outcome, "restored");
 	assert.equal(report.appName, "Roam");
@@ -62,7 +65,7 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 // The session app is already in front: nothing is re-activated.
 {
 	const { state, restore } = harness({ frontmost: [HOST] });
-	restore.noteTarget(TARGET.pid);
+	restore.noteTarget(TARGET);
 	assert.equal((await restore.finishRun()).outcome, "kept");
 	assert.deepEqual(state.activated, []);
 	assert.equal(focusRestoreLine({ outcome: "kept", attempts: 0 }), undefined, "a no-op restore must stay quiet");
@@ -71,7 +74,7 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 // The user moved to an app this run never operated: their choice wins over the restore.
 {
 	const { state, restore } = harness({ frontmost: [{ pid: 1234, appName: "Safari" }] });
-	restore.noteTarget(TARGET.pid);
+	restore.noteTarget(TARGET);
 	const report = await restore.finishRun();
 	assert.equal(report.outcome, "kept");
 	assert.equal(report.frontAppName, "Safari");
@@ -81,7 +84,7 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 // A run that operated on the session app itself has nothing to restore.
 {
 	const { state, restore } = harness({ frontmost: [HOST] });
-	restore.noteTarget(HOST.pid);
+	restore.noteTarget(HOST);
 	assert.equal(await restore.finishRun(), undefined);
 	assert.deepEqual(state.activated, []);
 }
@@ -89,7 +92,7 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 // A disabled policy never activates, and says so when it was asked about a run that did operate.
 {
 	const { state, restore } = harness({ enabled: false, frontmost: [TARGET, HOST] });
-	restore.noteTarget(TARGET.pid);
+	restore.noteTarget(TARGET);
 	assert.equal((await restore.finishRun()).outcome, "disabled");
 	assert.deepEqual(state.activated, []);
 }
@@ -97,7 +100,7 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 // A probe that fails degrades to a reported failure instead of throwing.
 {
 	const { restore } = harness({ probeFails: true });
-	restore.noteTarget(TARGET.pid);
+	restore.noteTarget(TARGET);
 	const report = await restore.finishRun();
 	assert.equal(report.outcome, "unavailable");
 	assert.match(report.reason ?? "", /frontmost probe failed/);
@@ -107,7 +110,7 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 // second request is made when the first one did not take effect.
 {
 	const { state, restore } = harness({ frontmost: [TARGET, TARGET, HOST] });
-	restore.noteTarget(TARGET.pid);
+	restore.noteTarget(TARGET);
 	const report = await restore.finishRun();
 	assert.equal(report.outcome, "restored");
 	assert.equal(report.attempts, 2, "a restore that did not take effect must be retried");
@@ -117,7 +120,7 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 // An activation the window server ignored is reported as unavailable, with the app still in front.
 {
 	const { restore } = harness({ frontmost: [TARGET, TARGET, TARGET], activation: false });
-	restore.noteTarget(TARGET.pid);
+	restore.noteTarget(TARGET);
 	const report = await restore.finishRun();
 	assert.equal(report.outcome, "unavailable");
 	assert.equal(report.frontAppName, "Code");
@@ -149,7 +152,7 @@ assert.doesNotMatch(
 const bridge = readFileSync(new URL("../src/bridge.ts", import.meta.url), "utf8");
 assert.match(
 	bridge,
-	/desktopFocusRestore\.noteTarget\(target\.pid\)/,
+	/desktopFocusRestore\.noteTarget\(\{ pid: target\.pid, appName: target\.appName \}\)/,
 	"a desktop transaction no longer records the app it operates on",
 );
 assert.match(bridge, /export async function finishDesktopFocusRestore/, "the run end has no way to restore focus");

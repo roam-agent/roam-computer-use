@@ -2013,7 +2013,7 @@ async function performDesktopTransaction(params: ActParams, actions: UiAction[],
 	const noteBefore = state.currentNote;
 	// Remember what this run operates on, so the app the user asked from can be brought back when the
 	// run finishes. Restoring here instead would only hold until the next step raises the app again.
-	desktopFocusRestore.noteTarget(target.pid);
+	desktopFocusRestore.noteTarget({ pid: target.pid, appName: target.appName });
 	{
 		return await withWindowWriteLock(target, async () => {
 			const headless = getComputerUseConfig().headless;

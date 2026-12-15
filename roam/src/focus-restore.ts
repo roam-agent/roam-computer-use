@@ -1,3 +1,7 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
 /** An app the operation was applied to. */
 export interface FrontFocus {
 	pid: number;
@@ -34,8 +38,8 @@ export interface FocusRestoreReport {
 }
 
 export interface FocusRestore {
-	/** Record that the operation ran against `pid`; the app to bring back is resolved once per run. */
-	noteTarget(pid: number): void;
+	/** Record that the operation ran against this app; the app to bring back is resolved once per run. */
+	noteTarget(target: { pid: number; appName?: string }): void;
 	/** Bring the host app back once the run's operations have finished. */
 	finishRun(signal?: AbortSignal): Promise<FocusRestoreReport | undefined>;
 }
@@ -65,6 +69,30 @@ function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * The restore is invisible by nature — it either changes what is in front or does nothing — so it
+ * leaves a line per run in a log. `PI_COMPUTER_USE_FOCUS_LOG=0` silences it; any other value is the
+ * path to append to.
+ */
+const FOCUS_LOG_PATH = join(homedir(), "Library", "Caches", "roam-computer-use", "focus-restore.log");
+
+function log(message: string): void {
+	const setting = process.env.PI_COMPUTER_USE_FOCUS_LOG;
+	if (setting === "0") return;
+	const path = setting && setting !== "1" ? setting : FOCUS_LOG_PATH;
+	try {
+		mkdirSync(dirname(path), { recursive: true });
+		appendFileSync(path, `${new Date().toISOString()} ${message}\n`);
+	} catch {
+		// Logging is diagnostic: it must never turn into a failed restore.
+	}
+}
+
+function describe(app: FrontmostApp | FrontFocus | undefined): string {
+	if (!app) return "none";
+	return `${app.appName ?? "?"}(${app.pid})`;
+}
+
 /** The one-line result an operation reports: only what the user can act on. */
 export function focusRestoreLine(report: FocusRestoreReport | undefined): string | undefined {
 	if (!report) return undefined;
@@ -92,9 +120,11 @@ export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusResto
 	// The apps this run operated on. Cleared at the run end, whichever branch the restore takes.
 	let operated = new Set<number>();
 
-	const noteTarget = (pid: number): void => {
+	const noteTarget = (target: { pid: number; appName?: string }): void => {
+		const pid = target.pid;
 		if (!Number.isFinite(pid) || pid <= 0) return;
 		operated.add(pid);
+		log(`touched app ${describe({ pid, appName: target.appName })} — run has touched [${[...operated].join(", ")}]`);
 	};
 
 	const finishRun = async (signal?: AbortSignal): Promise<FocusRestoreReport | undefined> => {
@@ -102,16 +132,32 @@ export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusResto
 		operated = new Set();
 		// A run that operated no app displaced nothing: restoring would only cost a helper round trip and
 		// could report a failure for a run that never left the background.
-		if (!targets.size) return undefined;
-		if (!policy.enabled()) return { outcome: "disabled", attempts: 0 };
+		if (!targets.size) {
+			log("run end — no app was touched, nothing to restore");
+			return undefined;
+		}
+		log(`run end — touched [${[...targets].join(", ")}]`);
+		if (!policy.enabled()) {
+			log("run end — restore_focus disabled");
+			return { outcome: "disabled", attempts: 0 };
+		}
 
 		let host: FrontFocus | undefined;
 		try {
 			host = await policy.resolveHost(signal);
 		} catch (error) {
+			log(`run end — host app could not be identified: ${messageOf(error)}`);
 			return { outcome: "unavailable", attempts: 0, reason: `the app to bring back could not be identified: ${messageOf(error)}` };
 		}
-		if (!host || targets.has(host.pid)) return undefined;
+		if (!host) {
+			log("run end — no host app running, nothing to restore");
+			return undefined;
+		}
+		log(`host app ${describe(host)}`);
+		if (targets.has(host.pid)) {
+			log("run end — the run touched the host app itself, nothing to restore");
+			return undefined;
+		}
 
 		const appName = host.appName;
 		let current: FrontmostApp | undefined;
@@ -121,9 +167,11 @@ export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusResto
 			try {
 				current = await policy.readFrontmost(signal);
 			} catch (error) {
+				log(`frontmost probe failed: ${messageOf(error)}`);
 				return { outcome: "unavailable", appName, attempts, reason: `the frontmost probe failed: ${messageOf(error)}` };
 			}
 			if (current?.pid === host.pid) {
+				log(`front app ${describe(current)} is the host — ${attempts === 0 ? "kept" : "restored"} after ${attempts} activation(s)`);
 				return {
 					outcome: attempts === 0 ? "kept" : "restored",
 					appName,
@@ -133,6 +181,7 @@ export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusResto
 			}
 			// The user moved somewhere this run never touched: their choice wins over the restore.
 			if (!current || !targets.has(current.pid)) {
+				log(`front app ${describe(current)} was not touched by this run — left alone`);
 				return {
 					outcome: "kept",
 					appName,
@@ -142,9 +191,13 @@ export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusResto
 				};
 			}
 			attempts += 1;
+			log(`front app ${describe(current)} was touched by this run — activating ${describe(host)}, attempt ${attempts}`);
 			try {
-				if (!(await policy.activateApp(host))) refused ??= `${appName} refused the activation request`;
+				const activated = await policy.activateApp(host);
+				log(`activation attempt ${attempts} reported ${activated ? "host in front" : "not in front"}`);
+				if (!activated) refused ??= `${appName} refused the activation request`;
 			} catch (error) {
+				log(`activation attempt ${attempts} failed: ${messageOf(error)}`);
 				refused ??= `activating ${appName} failed: ${messageOf(error)}`;
 			}
 			await wait(attempt === 0 ? VERIFY_DELAY_MS : RETRY_DELAY_MS);
@@ -156,9 +209,11 @@ export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusResto
 			// Keep the last observation; the outcome below already reports the failure.
 		}
 		if (current?.pid === host.pid) {
+			log(`restored after ${attempts} activation(s)`);
 			return { outcome: "restored", appName, frontAppName: current.appName, attempts };
 		}
 		const frontAppName = current?.appName;
+		log(`could not restore — ${refused ?? (frontAppName ? `${frontAppName} still in front` : "no app in front")}`);
 		return {
 			outcome: "unavailable",
 			appName,

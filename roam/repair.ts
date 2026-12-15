@@ -19,7 +19,7 @@ import {
 } from "./redirect.ts";
 
 /** Protocol this checkout's tools speak; the native helpers must match it exactly. */
-export const ROAM_HELPER_PROTOCOL_VERSION = 7;
+export const ROAM_HELPER_PROTOCOL_VERSION = 8;
 
 export const ROAM_HELPER_SETUP_TIMEOUT_MS = 60_000;
 

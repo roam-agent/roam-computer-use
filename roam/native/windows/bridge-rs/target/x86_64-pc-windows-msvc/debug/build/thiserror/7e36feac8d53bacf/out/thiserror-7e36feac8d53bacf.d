@@ -1,0 +1,12 @@
+/Users/kangtong/Documents/x/pi-computer-use/roam/native/windows/bridge-rs/target/x86_64-pc-windows-msvc/debug/build/thiserror/7e36feac8d53bacf/out/thiserror-7e36feac8d53bacf.d: /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/lib.rs /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/aserror.rs /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/display.rs /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/var.rs /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/private.rs /Users/kangtong/Documents/x/pi-computer-use/roam/native/windows/bridge-rs/target/x86_64-pc-windows-msvc/debug/build/thiserror/12646650c4b7072e/out/private.rs
+
+/Users/kangtong/Documents/x/pi-computer-use/roam/native/windows/bridge-rs/target/x86_64-pc-windows-msvc/debug/build/thiserror/7e36feac8d53bacf/out/libthiserror-7e36feac8d53bacf.rmeta: /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/lib.rs /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/aserror.rs /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/display.rs /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/var.rs /Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/private.rs /Users/kangtong/Documents/x/pi-computer-use/roam/native/windows/bridge-rs/target/x86_64-pc-windows-msvc/debug/build/thiserror/12646650c4b7072e/out/private.rs
+
+/Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/lib.rs:
+/Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/aserror.rs:
+/Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/display.rs:
+/Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/var.rs:
+/Users/kangtong/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.18/src/private.rs:
+/Users/kangtong/Documents/x/pi-computer-use/roam/native/windows/bridge-rs/target/x86_64-pc-windows-msvc/debug/build/thiserror/12646650c4b7072e/out/private.rs:
+
+# env-dep:OUT_DIR=/Users/kangtong/Documents/x/pi-computer-use/roam/native/windows/bridge-rs/target/x86_64-pc-windows-msvc/debug/build/thiserror/12646650c4b7072e/out

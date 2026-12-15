@@ -108,7 +108,7 @@ export function bridgeArtifacts() {
 			bridge: roamBridgeWindowsPath(),
 			built: forkPrebuiltWindowsPath(),
 			format: "PE x64",
-			source: "native/windows/bridge-rs",
+			source: "roam/native/windows/bridge-rs",
 		},
 	];
 }

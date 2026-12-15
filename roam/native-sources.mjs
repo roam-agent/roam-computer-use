@@ -30,6 +30,12 @@ export function hasForkSource(rootDir, file) {
 	return fs.existsSync(path.join(rootDir, "roam", "native", "macos", file));
 }
 
+/** A Windows/Linux crate directory for `platform`, preferring the fork copy under `roam/native/`. */
+export function crateDir(rootDir, platform) {
+	const fork = path.join(rootDir, "roam", "native", platform, "bridge-rs");
+	return fs.existsSync(fork) ? fork : path.join(rootDir, "native", platform, "bridge-rs");
+}
+
 /**
  * Where a fork macOS build writes its binary: `roam/prebuilt/macos/<arch>/bridge`,
  * mirroring upstream's `prebuilt/` layout. Upstream `prebuilt/macos` stays pristine.

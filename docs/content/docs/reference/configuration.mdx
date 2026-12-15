@@ -73,7 +73,7 @@ When `true`, actions must remain in the background. Raw pointer events, raw keyb
 
 Default: `true`
 
-When `true`, an operation that makes the target app raise itself to the front puts the app you asked from — the app hosting the session, Roam — back in front once the operations finish.
+When `true`, an operation that makes the target app raise itself to the front puts the app you asked from — the application that contains the session, whichever client hosts it — back in front once the operations finish.
 
 Some apps raise themselves as soon as they receive input, and the raise happens inside the app, so nothing outside it can prevent it. Electron and VS Code-style apps are the common case: a posted click or a focus change inside the web content activates the app. Instead of fighting it step by step, Roam records which apps a run operates on and re-activates the app the user asked from when that run ends, so multi-step work stays usable while it happens and the keyboard comes back to you afterwards.
 
@@ -82,6 +82,8 @@ Some apps raise themselves as soon as they receive input, and the raise happens 
 - The app the user moved to is left alone: when the frontmost app is one this run never touched, the user's own choice wins over the restore.
 - The activation request is verified by reading the frontmost app again, and retried once when the window server ignored it. The restore reports `Focus: <app> is back in front.` when it worked and `Focus: could not bring <app> back — <reason>.` when it did not, so a restore that silently does nothing is never mistaken for one that was not asked for.
 - Failures to identify or re-activate the app never fail the operations; the actions report as usual and the focus result is reported separately.
+- The app is detected from the process ancestry instead of being assumed: a desktop client embedding the agent resolves to the application that contains it, and a command-line client (`roam` in Terminal.app, iTerm2, Ghostty, Windows Terminal, cmd.exe or PowerShell) resolves to the window that hosts it. macOS walks `NSRunningApplication` ancestry up to the outermost application bundle; Windows walks the ToolHelp process snapshot and takes the outermost ancestor that owns a top-level window, restoring it first if it was minimized.
+- Every run's detection is logged so the choice can be inspected: `~/Library/Caches/roam-computer-use/focus-restore.log` on macOS, `%LOCALAPPDATA%\roam-computer-use\focus-restore.log` on Windows, `~/.cache/roam-computer-use/focus-restore.log` on Linux. Set `PI_COMPUTER_USE_FOCUS_LOG=0` to silence the log, or to a path to write it somewhere else. A helper that predates the probe reports no host, and the run finishes without a restore instead of failing.
 
 Set it to `false` when the target app should stay in front after each operation, for example while you watch the agent work in that app.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { macosPrebuiltPath, macosSourcePaths as macosSourcePathsFor } from "../roam/native-sources.mjs";
+import { crateDir, macosPrebuiltPath, macosSourcePaths as macosSourcePathsFor } from "../roam/native-sources.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -11,8 +11,8 @@ import { refreshRoamBridgeSet, WINDOWS_PLATFORM, forkPrebuiltWindowsPath } from 
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const macosSourcePaths = macosSourcePathsFor(rootDir);
-const windowsCrateDir = path.join(rootDir, "native", "windows", "bridge-rs");
-const linuxCrateDir = path.join(rootDir, "native", "linux", "bridge-rs");
+const windowsCrateDir = crateDir(rootDir, "windows");
+const linuxCrateDir = crateDir(rootDir, "linux");
 const linuxTargets = { x64: "x86_64-unknown-linux-gnu", arm64: "aarch64-unknown-linux-gnu" };
 const archTriples = {
 	arm64: "arm64-apple-macosx",

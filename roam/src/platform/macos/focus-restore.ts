@@ -1,5 +1,11 @@
 import { isFocusRestoreEnabled } from "../../config.ts";
-import { type FocusRestore, type FrontFocus, type FrontmostApp, createFocusRestorePolicy } from "../../focus-restore.ts";
+import {
+	type FocusRestore,
+	type FrontFocus,
+	type FrontmostApp,
+	createFocusRestorePolicy,
+	focusRestoreLog,
+} from "../../focus-restore.ts";
 import { hostAppBundle } from "../../../host-guard.ts";
 import { macosHelper } from "./helper.ts";
 
@@ -8,6 +14,11 @@ interface RunningApp {
 	pid: number;
 	bundleId?: string;
 	isFrontmost?: boolean;
+}
+
+interface HostProbe {
+	host?: { pid?: unknown; appName?: unknown; bundleId?: unknown; bundlePath?: unknown };
+	chain?: { pid?: unknown; appName?: unknown; bundlePath?: unknown }[];
 }
 
 function parseRunningApps(result: unknown): RunningApp[] {
@@ -28,29 +39,61 @@ function parseRunningApps(result: unknown): RunningApp[] {
 	return apps;
 }
 
-/**
- * The app the user asked from is the app hosting this extension, not whichever app happens to be
- * frontmost when a step begins — an operation can start long after the user sent the message. macOS
- * names that app twice: the `.app` bundle the executable lives in, and the bundle identifier the OS
- * exports to its children.
- */
-function hostAppName(): string | undefined {
-	const bundle = hostAppBundle(process.execPath);
-	if (!bundle) return undefined;
-	const name = bundle.slice(bundle.lastIndexOf("/") + 1).replace(/\.app$/i, "");
-	return name || undefined;
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
+function describeChain(chain: HostProbe["chain"]): string {
+	if (!Array.isArray(chain) || !chain.length) return "no bundled application in the ancestry";
+	return chain
+		.map((step) => {
+			const pid = Math.trunc(Number(step?.pid));
+			const name = typeof step?.appName === "string" ? step.appName : "?";
+			return `${name}(${Number.isFinite(pid) ? pid : "?"})`;
+		})
+		.join(" < ");
+}
+
+/**
+ * The app the user asked the run from is whatever application *contains* this process — a desktop
+ * client embedding the agent (Roam Desktop, or any other Electron host: the agent runs inside one of
+ * its helper bundles) or the terminal hosting a command-line client (`roam`, `bun`, `node` inside
+ * Terminal.app, iTerm2, Ghostty, …). The helper walks the process ancestry and names the outermost
+ * bundled application, so no client and no terminal is special-cased here.
+ *
+ * A helper that predates that probe still leaves the two OS-level hints: the `.app` bundle the
+ * executable lives in and the `__CFBundleIdentifier` the OS exports to children. Both only work for an
+ * embedded client, and both are used only as a fallback.
+ */
 async function resolveHost(signal?: AbortSignal): Promise<FrontFocus | undefined> {
+	try {
+		const probe = await macosHelper.command<HostProbe>("hostApp", { pid: process.pid }, { signal });
+		focusRestoreLog(`container probe: ${describeChain(probe?.chain)}`);
+		const host = probe?.host;
+		const pid = Math.trunc(Number(host?.pid));
+		if (Number.isFinite(pid) && pid > 0) {
+			const appName = typeof host?.appName === "string" && host.appName ? host.appName : "Unknown App";
+			const bundleId = typeof host?.bundleId === "string" && host.bundleId ? host.bundleId : undefined;
+			return { pid, appName, ...(bundleId ? { bundleId } : {}) };
+		}
+	} catch (error) {
+		focusRestoreLog(`container probe unavailable: ${messageOf(error)} — falling back to bundle hints`);
+	}
+
 	const bundleId = process.env.__CFBundleIdentifier?.trim() || undefined;
-	const appName = hostAppName();
-	if (!bundleId && !appName) return undefined;
+	const bundle = hostAppBundle(process.execPath);
+	const appName = bundle ? bundle.slice(bundle.lastIndexOf("/") + 1).replace(/\.app$/i, "") || undefined : undefined;
+	if (!bundleId && !appName) {
+		focusRestoreLog("container probe unavailable and no bundle hints — the app to bring back is unknown");
+		return undefined;
+	}
 	const apps = parseRunningApps(await macosHelper.command<unknown>("listApps", {}, { signal }));
 	const matches = apps.filter((app) =>
 		bundleId ? app.bundleId?.toLowerCase() === bundleId.toLowerCase() : app.appName.toLowerCase() === appName!.toLowerCase(),
 	);
 	if (!matches.length) return undefined;
 	const host = matches.find((app) => app.isFrontmost) ?? matches[0]!;
+	focusRestoreLog(`bundle hints named ${host.appName}(${host.pid})`);
 	return {
 		pid: host.pid,
 		appName: host.appName,

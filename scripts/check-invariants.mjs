@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { ROAM_APP_NAME, ROAM_LOCAL_SIGNING_COMMON_NAME, ROAM_SOCKET_DIR_NAME, ROAM_SOCKET_FILE_NAME } from "../roam/identity.mjs";
-import { macosSourcePath } from "../roam/native-sources.mjs";
+import { crateDir, macosSourcePath } from "../roam/native-sources.mjs";
 import { noteAfterAct, noteFromLook } from "../src/note.ts";
 import { countOutlineNodes, foldToBudget, graftScopedOutline, nodeByRef, parseLookResponse, renderInteractiveControls } from "../src/outline.ts";
 import { shouldPreferForegroundModalWindow } from "../src/root-selection.ts";
@@ -205,7 +205,7 @@ check("INV-11a compact observe view", () => {
 
 check("INV-12 parallel native transports", () => {
 	const swift = fs.readFileSync(macosSourcePath(root, "bridge.swift"), "utf8");
-	const windows = fs.readFileSync(path.join(root, "native/windows/bridge-rs/src/main.rs"), "utf8");
+	const windows = fs.readFileSync(path.join(crateDir(root, "windows"), "src/main.rs"), "utf8");
 	assert(swift.includes("Thread.detachNewThread") && swift.includes("physicalInputLock"), "macOS helper is not concurrent with protected physical input");
 	assert(swift.includes("flock(lockFile, LOCK_EX | LOCK_NB)"), "macOS helper daemon is not singleton-safe");
 	assert(windows.includes("thread::spawn") && windows.includes("physical_input_lock"), "Windows helper is not concurrent with protected physical input");
@@ -213,7 +213,7 @@ check("INV-12 parallel native transports", () => {
 
 check("INV-14 native batches settle once", () => {
 	const swift = fs.readFileSync(macosSourcePath(root, "bridge.swift"), "utf8");
-	const windows = fs.readFileSync(path.join(root, "native/windows/bridge-rs/src/main.rs"), "utf8");
+	const windows = fs.readFileSync(path.join(crateDir(root, "windows"), "src/main.rs"), "utf8");
 	assert(ts.includes("currentPlatformBackend.actBatch") && ts.includes("dispatchUiTransaction"), "bridge does not route batches through the native transaction seam");
 	assert(swift.includes('case "actBatch"') && swift.includes("deferRootDelta"), "macOS helper does not defer per-step root deltas");
 	assert(windows.includes('"actBatch" => handle_act_batch') && windows.includes("deferRootDelta"), "Windows helper does not defer per-step root deltas");

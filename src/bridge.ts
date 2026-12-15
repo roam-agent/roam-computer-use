@@ -10,7 +10,7 @@ import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from 
 import { compactionDropMessage } from "../roam/compaction.ts";
 import { ensureCdpPage, probeCdpPort, resolveCdpPort } from "../roam/cdp-port.ts";
 import type { FocusRestoreReport } from "../roam/src/focus-restore.ts";
-import { createFocusRestore } from "../roam/src/platform/macos/focus-restore.ts";
+import { createFocusRestore } from "../roam/src/platform/focus-restore.ts";
 import { canRetryInForeground, outcomeAfterCheck, outcomeAfterObservedValues, prepareAction, type ActionState, type PreparedAction } from "./actions.ts";
 import { cdpClickForContext, cdpDragForContext, cdpEvaluateForContext, cdpKeypressForContext, cdpMouseForContext, cdpNavigateContext, cdpScrollForContext, cdpSnapshotForContext, cdpTabForWindow, cdpTypeFocusedForContext, cdpTypeForContext, disconnectCdp, listCdpPageContexts, type CdpConsoleEntry, type CdpPageSnapshot } from "./cdp.ts";
 import { getComputerUseConfig, isBrowserUseEnabled, isHeadlessMode, loadComputerUseConfig } from "../roam/src/config.ts";

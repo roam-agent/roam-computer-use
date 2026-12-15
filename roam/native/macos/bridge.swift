@@ -428,7 +428,7 @@ final class InputSuppressionGuard {
 }
 
 final class Bridge {
-	private let protocolVersion = 7
+	private let protocolVersion = 8
 	private let refStore = AXRefStore()
 	private let activityGlow = ActivityGlowController()
 	private let inputSuppressionGuard = InputSuppressionGuard()
@@ -691,6 +691,8 @@ final class Bridge {
 			return try listRoots(pid: optionalIntArg(request, "pid").map { Int32($0) }, title: optionalStringArg(request, "title"))
 		case "getFrontmost":
 			return try getFrontmost()
+		case "hostApp":
+			return hostApp(startPid: Int32(optionalIntArg(request, "pid") ?? Int(getpid())))
 		case "getUserContext":
 			return try getUserContext()
 		case "beginInputSuppression":
@@ -1024,8 +1026,63 @@ final class Bridge {
 		return output
 	}
 
-	private func getFrontmost() throws -> [String: Any] {
-		guard let app = NSWorkspace.shared.frontmostApplication else {
+	/// The application whose window contains `startPid` — the client a run hands the screen back to.
+	///
+	/// Nothing here names a product: the answer is the **outermost** bundled application in the
+	/// process's ancestry. An embedded client (an Electron app such as Roam Desktop) has the agent
+	/// running inside one of its helper bundles, whose parent is the app itself; a command-line client
+	/// (`roam`, `bun`, `node`) has plain shells and terminals above it, whose outermost bundled
+	/// ancestor is the terminal window hosting it (Terminal.app, iTerm2, Ghostty, …). Each step of the
+	/// ancestry is returned so a caller can log how the answer was reached.
+	private func hostApp(startPid: Int32) -> [String: Any] {
+		var chain: [[String: Any]] = []
+		var host: [String: Any]?
+		var current = startPid
+		var visited = 0
+		while current > 1 && visited < 64 {
+			visited += 1
+			if let app = NSRunningApplication(processIdentifier: current), let bundleURL = app.bundleURL {
+				// `NSRunningApplication` also answers for unbundled processes (a `node` or `bun`
+				// executable), where the "bundle" is the binary itself. Only a real `.app` can own a
+				// window a run hands the screen back to.
+				let isApp = bundleURL.path.hasSuffix(".app") || bundleURL.path.contains(".app/")
+				var entry: [String: Any] = [
+					"pid": Int(current),
+					"appName": app.localizedName ?? processName(pid: current) ?? "Unknown App",
+					"bundlePath": bundleURL.path,
+					"isApp": isApp,
+				]
+				if let bundleId = app.bundleIdentifier {
+					entry["bundleId"] = bundleId
+				}
+				chain.append(entry)
+				// Keep climbing: a renderer/helper bundle nested inside another `.app`, or a shell
+				// inside a terminal, is never the window the user is looking at.
+				if isApp {
+					host = entry
+				}
+			}
+			let parent = parentPid(of: current)
+			if parent <= 0 || parent == current { break }
+			current = parent
+		}
+		var output: [String: Any] = ["chain": chain]
+		if let host {
+			output["host"] = host
+		}
+		return output
+	}
+
+	/// Parent pid of `pid`, or 0 when the process is gone.
+	private func parentPid(of pid: Int32) -> Int32 {
+		var info = kinfo_proc()
+		var size = MemoryLayout<kinfo_proc>.stride
+		var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+		guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return 0 }
+		return info.kp_eproc.e_ppid
+	}
+
+	private func getFrontmost() throws -> [String: Any] {		guard let app = NSWorkspace.shared.frontmostApplication else {
 			throw BridgeFailure(message: "No frontmost app available", code: "frontmost_unavailable")
 		}
 		let pid = app.processIdentifier

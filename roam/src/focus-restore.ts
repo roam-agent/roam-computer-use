@@ -74,7 +74,24 @@ function messageOf(error: unknown): string {
  * leaves a line per run in a log. `PI_COMPUTER_USE_FOCUS_LOG=0` silences it; any other value is the
  * path to append to.
  */
-const FOCUS_LOG_PATH = join(homedir(), "Library", "Caches", "roam-computer-use", "focus-restore.log");
+function defaultLogPath(): string {
+	if (process.platform === "win32") {
+		const base = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+		return join(base, "roam-computer-use", "focus-restore.log");
+	}
+	if (process.platform === "linux") {
+		const base = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+		return join(base, "roam-computer-use", "focus-restore.log");
+	}
+	return join(homedir(), "Library", "Caches", "roam-computer-use", "focus-restore.log");
+}
+
+const FOCUS_LOG_PATH = defaultLogPath();
+
+/** Append one line to the restore log; the platform layer reports how the host app was found. */
+export function focusRestoreLog(message: string): void {
+	log(message);
+}
 
 function log(message: string): void {
 	const setting = process.env.PI_COMPUTER_USE_FOCUS_LOG;

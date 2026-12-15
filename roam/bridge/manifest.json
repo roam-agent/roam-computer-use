@@ -16,15 +16,15 @@
 			"path": "macos/arm64/bridge",
 			"platform": "macos",
 			"arch": "arm64",
-			"bytes": 622320,
-			"sha256": "3f2e8d33864bd6fd23673c8aebc582183624f56c557ab95296428edfbb5ac05a"
+			"bytes": 622384,
+			"sha256": "7b980122b066376c65bac4a1496d24868d9ba6e022d144e4e8ce587f9fdfaf4d"
 		},
 		{
 			"path": "macos/x64/bridge",
 			"platform": "macos",
 			"arch": "x64",
-			"bytes": 653088,
-			"sha256": "9916ca361961b0222efbcbe207d3a3794e4c0feac22100e9d36a54bc9762fa45"
+			"bytes": 653136,
+			"sha256": "f088cb7e4a10025dd0f9d45e7a50a23bb54b51d2cdbf6211ac55b4cdb16125e4"
 		},
 		{
 			"path": "windows/windows-bridge.exe",

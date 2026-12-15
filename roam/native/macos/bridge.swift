@@ -1113,27 +1113,36 @@ final class Bridge {
 		var restoredWindowTitle = ""
 		var windowRestored = false
 
-		if windowId != nil || windowRef != nil || !targetTitle.isEmpty {
-			let appElement = AXUIElementCreateApplication(pid)
-			var match: AXUIElement?
-			if let window = windowElement(pid: pid, windowId: windowId, windowRef: windowRef) {
-				match = window
-			} else if !targetTitle.isEmpty {
-				let windows = axElementArray(appElement, attribute: kAXWindowsAttribute as CFString)
-				let normalizedTarget = targetTitle.lowercased()
-				match = windows.first(where: {
-					(stringAttribute($0, attribute: kAXTitleAttribute as CFString) ?? "")
-						.trimmingCharacters(in: .whitespacesAndNewlines)
-						.lowercased() == normalizedTarget
-				})
+		// Activation alone can leave an app frontmost with nothing visible — its windows minimized or
+		// on another Space — which reads as a restore that did not happen. So a restore always raises a
+		// window: the captured one when its identity is known, otherwise the app's main window.
+		let appElement = AXUIElementCreateApplication(pid)
+		var match: AXUIElement? = windowElement(pid: pid, windowId: windowId, windowRef: windowRef)
+		if match == nil, !targetTitle.isEmpty {
+			let windows = axElementArray(appElement, attribute: kAXWindowsAttribute as CFString)
+			let normalizedTarget = targetTitle.lowercased()
+			match = windows.first(where: {
+				(stringAttribute($0, attribute: kAXTitleAttribute as CFString) ?? "")
+					.trimmingCharacters(in: .whitespacesAndNewlines)
+					.lowercased() == normalizedTarget
+			})
+		}
+		if match == nil {
+			let windows = axElementArray(appElement, attribute: kAXWindowsAttribute as CFString)
+			match = windows.first(where: { boolAttribute($0, attribute: kAXMainAttribute as CFString) == true })
+				?? windows.first(where: { boolAttribute($0, attribute: kAXMinimizedAttribute as CFString) != true })
+				?? windows.first
+		}
+		if let window = match {
+			// A minimized window cannot be raised until it is un-minimized again.
+			if boolAttribute(window, attribute: kAXMinimizedAttribute as CFString) == true {
+				AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
 			}
-			if let window = match {
-				restoredWindowTitle = stringAttribute(window, attribute: kAXTitleAttribute as CFString) ?? ""
-				let setMainStatus = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
-				let setFocusedStatus = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-				let raiseStatus = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-				windowRestored = setMainStatus == .success || setFocusedStatus == .success || raiseStatus == .success
-			}
+			restoredWindowTitle = stringAttribute(window, attribute: kAXTitleAttribute as CFString) ?? ""
+			let setMainStatus = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+			let setFocusedStatus = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+			let raiseStatus = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+			windowRestored = setMainStatus == .success || setFocusedStatus == .success || raiseStatus == .success
 		}
 
 		// Report the app that is actually in front afterwards, so the client can verify the restore

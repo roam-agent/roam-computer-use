@@ -133,6 +133,20 @@ assert.match(platform, /hostAppBundle\(process\.execPath\)/, "the restore target
 assert.match(platform, /__CFBundleIdentifier/, "the host bundle identifier is not used to identify the session app");
 assert.match(platform, /result\.frontmostPid === target\.pid/, "an activation request is trusted without verification");
 
+// A restore identified only by pid still raises the app's window: frontmost without a visible window
+// looks exactly like a restore that never happened.
+const native = readFileSync(new URL("../roam/native/macos/bridge.swift", import.meta.url), "utf8");
+assert.match(
+	native,
+	/kAXMinimizedAttribute as CFString, kCFBooleanFalse/,
+	"a restore does not un-minimize the window before raising it",
+);
+assert.doesNotMatch(
+	native,
+	/if windowId != nil \|\| windowRef != nil \|\| !targetTitle\.isEmpty \{/,
+	"a window is only raised when the restore names one, so a pid-only restore can be frontmost and invisible",
+);
+
 // The transaction seam records what the run operates on, and the run end performs the restore.
 const bridge = readFileSync(new URL("../src/bridge.ts", import.meta.url), "utf8");
 assert.match(

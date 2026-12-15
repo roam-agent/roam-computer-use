@@ -89,7 +89,7 @@ export function focusRestoreLine(report: FocusRestoreReport | undefined): string
  */
 export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusRestore {
 	const wait = policy.wait ?? (async (ms: number) => await new Promise<void>((resolve) => setTimeout(resolve, ms)));
-	// Always a set, not `undefined` until the first action: the run end reads it without a guard.
+	// The apps this run operated on. Cleared at the run end, whichever branch the restore takes.
 	let operated = new Set<number>();
 
 	const noteTarget = (pid: number): void => {
@@ -100,6 +100,9 @@ export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusResto
 	const finishRun = async (signal?: AbortSignal): Promise<FocusRestoreReport | undefined> => {
 		const targets = operated;
 		operated = new Set();
+		// A run that operated no app displaced nothing: restoring would only cost a helper round trip and
+		// could report a failure for a run that never left the background.
+		if (!targets.size) return undefined;
 		if (!policy.enabled()) return { outcome: "disabled", attempts: 0 };
 
 		let host: FrontFocus | undefined;

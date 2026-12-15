@@ -37,14 +37,12 @@ function harness({ enabled = true, frontmost = [], activation = true, probeFails
 	return { state, restore };
 }
 
-// A run that never touched another app undoes nothing — no activation, no report to show.
+// A run that never touched another app has nothing to undo — and must not probe at all.
 {
 	const { state, restore } = harness({ frontmost: [HOST] });
-	const report = await restore.finishRun();
-	assert.equal(report?.outcome, "kept");
-	assert.equal(report?.attempts, 0);
-	assert.deepEqual(state.activated, [], "an idle run must not activate anything");
-	assert.equal(focusRestoreLine(report), undefined);
+	assert.equal(await restore.finishRun(), undefined);
+	assert.deepEqual(state.frontmost.length, 1, "an idle run must not read the frontmost app");
+	assert.deepEqual(state.activated, []);
 }
 
 // The app the run operated on is still in front: the session app is put back and the report says so.

@@ -1,6 +1,6 @@
 {
 	"name": "@roam-agent/roam-computer-use",
-	"version": "0.5.13",
+	"version": "0.5.14",
 	"description": "Roam extension that lets AI agents observe and control macOS, Windows, and Linux apps.",
 	"type": "module",
 	"keywords": [

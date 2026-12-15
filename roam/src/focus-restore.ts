@@ -89,17 +89,17 @@ export function focusRestoreLine(report: FocusRestoreReport | undefined): string
  */
 export function createFocusRestorePolicy(policy: FocusRestorePolicy): FocusRestore {
 	const wait = policy.wait ?? (async (ms: number) => await new Promise<void>((resolve) => setTimeout(resolve, ms)));
-	let operated: Set<number> | undefined;
+	// Always a set, not `undefined` until the first action: the run end reads it without a guard.
+	let operated = new Set<number>();
 
 	const noteTarget = (pid: number): void => {
 		if (!Number.isFinite(pid) || pid <= 0) return;
-		(operated ??= new Set()).add(pid);
+		operated.add(pid);
 	};
 
 	const finishRun = async (signal?: AbortSignal): Promise<FocusRestoreReport | undefined> => {
 		const targets = operated;
-		operated = undefined;
-		if (!targets?.size) return undefined;
+		operated = new Set();
 		if (!policy.enabled()) return { outcome: "disabled", attempts: 0 };
 
 		let host: FrontFocus | undefined;
